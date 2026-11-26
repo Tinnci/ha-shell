@@ -30,6 +30,7 @@ struct _HaWallpaper {
   cairo_surface_t *glass_surface;
   GArray *listeners;
   guint next_listener_id;
+  double seed_hue;
   gboolean dirty;
 };
 
@@ -305,6 +306,87 @@ build_blurred_surface (cairo_surface_t *base, int src_w, int src_h)
   return small;
 }
 
+static double
+fallback_seed_hue (const HaWallpaper *wp)
+{
+  if (wp == NULL)
+    return 248.0;
+  switch (wp->preset) {
+  case HA_WALLPAPER_PRESET_ALPINE:
+    return 212.0;
+  case HA_WALLPAPER_PRESET_MIDNIGHT:
+    return 232.0;
+  case HA_WALLPAPER_PRESET_FOREST:
+    return 158.0;
+  case HA_WALLPAPER_PRESET_CUSTOM:
+    return (double) wp->hue;
+  case HA_WALLPAPER_PRESET_DUNES:
+  case HA_WALLPAPER_PRESET_PHOTO:
+  default:
+    return 34.0;
+  }
+}
+
+static void
+compute_seed_hue (HaWallpaper *wp)
+{
+  cairo_surface_t *surf = wp->glass_surface;
+  int w, h, stride;
+  const unsigned char *data;
+  double sum_cos = 0.0, sum_sin = 0.0, total_w = 0.0;
+
+  if (surf == NULL) {
+    wp->seed_hue = fallback_seed_hue (wp);
+    return;
+  }
+
+  cairo_surface_flush (surf);
+  w = cairo_image_surface_get_width (surf);
+  h = cairo_image_surface_get_height (surf);
+  stride = cairo_image_surface_get_stride (surf);
+  data = cairo_image_surface_get_data (surf);
+
+  for (int y = 0; y < h; y++) {
+    const guint32 *row = (const guint32 *) (const void *) (data + (size_t) y * (size_t) stride);
+    for (int x = 0; x < w; x++) {
+      guint32 px = row[x];
+      double r = ((px >> 16) & 0xff) / 255.0;
+      double g = ((px >> 8) & 0xff) / 255.0;
+      double b = (px & 0xff) / 255.0;
+      double cmax = MAX (r, MAX (g, b));
+      double cmin = MIN (r, MIN (g, b));
+      double delta = cmax - cmin;
+      double lum = (cmax + cmin) * 0.5;
+      double h_deg, rad, weight;
+
+      if (delta <= 0.06 || lum <= 0.12 || lum >= 0.88)
+        continue;
+
+      if (cmax == r)
+        h_deg = 60.0 * fmod ((g - b) / delta, 6.0);
+      else if (cmax == g)
+        h_deg = 60.0 * (((b - r) / delta) + 2.0);
+      else
+        h_deg = 60.0 * (((r - g) / delta) + 4.0);
+      if (h_deg < 0.0)
+        h_deg += 360.0;
+
+      rad = h_deg * (WALLPAPER_PI / 180.0);
+      weight = delta * delta;
+      sum_cos += weight * cos (rad);
+      sum_sin += weight * sin (rad);
+      total_w += weight;
+    }
+  }
+
+  if (total_w > 0.01) {
+    double angle = atan2 (sum_sin, sum_cos) * (180.0 / WALLPAPER_PI);
+    wp->seed_hue = fmod (angle + 360.0, 360.0);
+  } else {
+    wp->seed_hue = fallback_seed_hue (wp);
+  }
+}
+
 static void
 ensure_surfaces (HaWallpaper *wp)
 {
@@ -323,6 +405,7 @@ ensure_surfaces (HaWallpaper *wp)
   cairo_destroy (cr);
 
   wp->glass_surface = build_blurred_surface (wp->base_surface, wp->width, wp->height);
+  compute_seed_hue (wp);
   wp->dirty = FALSE;
 }
 
@@ -342,6 +425,7 @@ ha_wallpaper_new (int width, int height)
   wp->pinned_apps = g_ptr_array_new_with_free_func (g_free);
   wp->listeners = g_array_new (FALSE, FALSE, sizeof (WallpaperListener));
   wp->next_listener_id = 1;
+  wp->seed_hue = 34.0;
   wp->dirty = TRUE;
   return wp;
 }
@@ -564,6 +648,36 @@ ha_wallpaper_get_glass_surface (HaWallpaper *wp)
   g_return_val_if_fail (wp != NULL, NULL);
   ensure_surfaces (wp);
   return wp->glass_surface;
+}
+
+double
+ha_wallpaper_get_seed_hue (HaWallpaper *wp)
+{
+  g_return_val_if_fail (wp != NULL, 248.0);
+  ensure_surfaces (wp);
+  return wp->seed_hue;
+}
+
+void
+ha_wallpaper_get_tonal_rgb (HaWallpaper *wp,
+                            double       hue_offset,
+                            double       saturation,
+                            double       lightness,
+                            double      *r,
+                            double      *g,
+                            double      *b)
+{
+  double seed = wp != NULL ? ha_wallpaper_get_seed_hue (wp) : 248.0;
+  double hue = fmod (seed + hue_offset + 360.0, 360.0);
+  double rr = 0.0, gg = 0.0, bb = 0.0;
+
+  hsl_to_rgb (hue, CLAMP (saturation, 0.0, 1.0), CLAMP (lightness, 0.0, 1.0), &rr, &gg, &bb);
+  if (r != NULL)
+    *r = rr;
+  if (g != NULL)
+    *g = gg;
+  if (b != NULL)
+    *b = bb;
 }
 
 static gboolean

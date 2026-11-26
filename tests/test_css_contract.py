@@ -57,6 +57,10 @@ glass_icon_c = (ROOT / "src" / "glass-icon.c").read_text(encoding="utf-8")
 assert "ha_cairo_smooth_rounded_rect" in glass_icon_c
 dash_src = (ROOT / "src" / "layer-dashboard.c").read_text(encoding="utf-8")
 assert "ha_glass_icon_new" in dash_src
+glass_card_c = (ROOT / "src" / "glass-card.c").read_text(encoding="utf-8")
+assert "ha_wallpaper_get_tonal_rgb" in glass_card_c
+for tone in ("amber", "rose", "indigo", "teal", "blue", "slate", "clear"):
+    assert f".ha-glyph-{tone}" in css, f"Missing M3E glyph class .ha-glyph-{tone}"
 
 # Layer-shell exclusive zone contract:
 # - topbar reserves its height so normal Wayland apps never sit under the status bar

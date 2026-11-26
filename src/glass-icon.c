@@ -20,50 +20,59 @@ typedef struct {
   double r1, g1, b1, a1; /* Mid translucent glass */
   double r2, g2, b2, a2; /* Bottom-right saturated depth */
   double cr, cg, cb;     /* Caustic bounce highlight */
+  const char *glyph_cls; /* M3E pastel on-container glyph CSS class */
 } GlassTintSpec;
 
+/* Material 3 Expressive (M3E) dark-theme tonal glass container pairs */
 static const GlassTintSpec TINT_SPECS[] = {
   [HA_GLASS_TINT_AMBER] = {
-    0.94, 0.62, 0.22, 0.64,
-    0.82, 0.45, 0.14, 0.42,
-    0.58, 0.28, 0.06, 0.68,
-    1.00, 0.80, 0.46,
+    0.94, 0.64, 0.39, 0.62,
+    0.78, 0.42, 0.18, 0.44,
+    0.49, 0.24, 0.07, 0.72,
+    1.00, 0.86, 0.66,
+    "ha-glyph-amber",
   },
   [HA_GLASS_TINT_ROSE] = {
-    0.92, 0.30, 0.50, 0.64,
-    0.80, 0.20, 0.40, 0.42,
-    0.54, 0.09, 0.26, 0.68,
-    1.00, 0.60, 0.76,
+    0.93, 0.42, 0.61, 0.62,
+    0.73, 0.20, 0.41, 0.44,
+    0.43, 0.09, 0.23, 0.72,
+    1.00, 0.76, 0.85,
+    "ha-glyph-rose",
   },
   [HA_GLASS_TINT_INDIGO] = {
-    0.44, 0.50, 0.95, 0.64,
-    0.31, 0.37, 0.82, 0.42,
-    0.18, 0.21, 0.60, 0.68,
-    0.68, 0.74, 1.00,
+    0.60, 0.55, 1.00, 0.62,
+    0.37, 0.31, 0.83, 0.44,
+    0.20, 0.15, 0.54, 0.72,
+    0.87, 0.84, 1.00,
+    "ha-glyph-indigo",
   },
   [HA_GLASS_TINT_TEAL] = {
-    0.22, 0.72, 0.67, 0.64,
-    0.14, 0.55, 0.51, 0.42,
-    0.07, 0.36, 0.34, 0.68,
-    0.56, 0.96, 0.90,
+    0.26, 0.80, 0.70, 0.62,
+    0.11, 0.54, 0.48, 0.44,
+    0.05, 0.32, 0.29, 0.72,
+    0.66, 0.98, 0.91,
+    "ha-glyph-teal",
   },
   [HA_GLASS_TINT_BLUE] = {
-    0.26, 0.56, 0.96, 0.64,
-    0.18, 0.44, 0.82, 0.42,
-    0.09, 0.27, 0.58, 0.68,
-    0.58, 0.80, 1.00,
+    0.40, 0.65, 1.00, 0.62,
+    0.19, 0.42, 0.84, 0.44,
+    0.10, 0.24, 0.54, 0.72,
+    0.77, 0.87, 1.00,
+    "ha-glyph-blue",
   },
   [HA_GLASS_TINT_SLATE] = {
-    0.42, 0.50, 0.62, 0.62,
-    0.28, 0.36, 0.46, 0.40,
-    0.15, 0.20, 0.28, 0.66,
-    0.76, 0.84, 0.96,
+    0.56, 0.56, 0.66, 0.58,
+    0.34, 0.34, 0.43, 0.42,
+    0.17, 0.18, 0.24, 0.70,
+    0.86, 0.86, 0.93,
+    "ha-glyph-slate",
   },
   [HA_GLASS_TINT_CLEAR] = {
-    0.22, 0.28, 0.38, 0.52,
-    0.14, 0.19, 0.27, 0.38,
-    0.09, 0.13, 0.20, 0.58,
-    0.82, 0.90, 1.00,
+    0.24, 0.25, 0.33, 0.54,
+    0.15, 0.16, 0.22, 0.40,
+    0.10, 0.11, 0.16, 0.62,
+    0.85, 0.88, 0.98,
+    "ha-glyph-clear",
   },
 };
 
@@ -102,6 +111,8 @@ on_glass_icon_draw (GtkDrawingArea *area,
   gboolean night_glass, prelight, active;
   double dw = (double) w;
   double dh = (double) h;
+  double r;
+  double cr_h, cg_h, cb_h;
 
   if (w < 4 || h < 4)
     return;
@@ -112,9 +123,28 @@ on_glass_icon_draw (GtkDrawingArea *area,
   prelight = (flags & GTK_STATE_FLAG_PRELIGHT) != 0;
   active = (flags & GTK_STATE_FLAG_ACTIVE) != 0;
 
+  /* M3E tactile shape morphing on press / hover */
+  r = ctx->radius;
+  if (active)
+    r = MAX (ctx->radius * 0.76, 4.0);
+  else if (prelight)
+    r = MIN (ctx->radius * 1.12, MIN (dw, dh) * 0.34);
+
+  /* M3E ambient wallpaper harmonization blended subtly (12%) into caustics & rim */
+  cr_h = spec->cr;
+  cg_h = spec->cg;
+  cb_h = spec->cb;
+  if (ctx->wp != NULL) {
+    double wr, wg, wb;
+    ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.55, 0.78, &wr, &wg, &wb);
+    cr_h = spec->cr * 0.88 + wr * 0.12;
+    cg_h = spec->cg * 0.88 + wg * 0.12;
+    cb_h = spec->cb * 0.88 + wb * 0.12;
+  }
+
   /* Clip interior optical layers cleanly to the continuous-squircle silhouette */
   cairo_save (cr);
-  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, dw - 1.0, dh - 1.0, ctx->radius);
+  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, dw - 1.0, dh - 1.0, r);
   cairo_clip (cr);
 
   /* 1. Refracted live wallpaper lens with subtle 1.10x optical magnification */
@@ -147,11 +177,13 @@ on_glass_icon_draw (GtkDrawingArea *area,
       cairo_restore (cr);
     }
   } else {
-    cairo_set_source_rgba (cr, 0.08, 0.12, 0.20, 0.72);
+    double br, bg_c, bb;
+    ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.24, 0.14, &br, &bg_c, &bb);
+    cairo_set_source_rgba (cr, br, bg_c, bb, 0.76);
     cairo_paint (cr);
   }
 
-  /* 2. Translucent Liquid Glass jewel tint gradient */
+  /* 2. Translucent M3E tonal jewel glass gradient */
   body = cairo_pattern_create_linear (0.0, 0.0, dw * 0.85, dh);
   cairo_pattern_add_color_stop_rgba (body, 0.0, spec->r0, spec->g0, spec->b0, spec->a0);
   cairo_pattern_add_color_stop_rgba (body, 0.48, spec->r1, spec->g1, spec->b1, spec->a1);
@@ -163,26 +195,26 @@ on_glass_icon_draw (GtkDrawingArea *area,
   /* 3a. Top-left curved lens specular dome */
   dome = cairo_pattern_create_radial (dw * 0.28, dh * 0.14, 0.0,
                                       dw * 0.28, dh * 0.14, dw * 0.68);
-  cairo_pattern_add_color_stop_rgba (dome, 0.0, 1.0, 1.0, 1.0, prelight ? 0.54 : 0.42);
+  cairo_pattern_add_color_stop_rgba (dome, 0.0, 1.0, 1.0, 1.0, prelight ? 0.52 : 0.40);
   cairo_pattern_add_color_stop_rgba (dome, 0.45, 1.0, 1.0, 1.0, prelight ? 0.16 : 0.10);
   cairo_pattern_add_color_stop_rgba (dome, 1.0, 1.0, 1.0, 1.0, 0.0);
   cairo_set_source (cr, dome);
   cairo_paint (cr);
   cairo_pattern_destroy (dome);
 
-  /* 3b. Bottom-right internal caustic light bounce */
+  /* 3b. Bottom-right internal caustic light bounce (harmonized with wallpaper) */
   caustic = cairo_pattern_create_radial (dw * 0.74, dh * 0.90, 0.0,
                                          dw * 0.74, dh * 0.90, dw * 0.56);
-  cairo_pattern_add_color_stop_rgba (caustic, 0.0, spec->cr, spec->cg, spec->cb, prelight ? 0.44 : 0.34);
-  cairo_pattern_add_color_stop_rgba (caustic, 1.0, spec->cr, spec->cg, spec->cb, 0.0);
+  cairo_pattern_add_color_stop_rgba (caustic, 0.0, cr_h, cg_h, cb_h, prelight ? 0.44 : 0.34);
+  cairo_pattern_add_color_stop_rgba (caustic, 1.0, cr_h, cg_h, cb_h, 0.0);
   cairo_set_source (cr, caustic);
   cairo_paint (cr);
   cairo_pattern_destroy (caustic);
 
-  /* 3c. Subtle center contrast pocket so white symbolic glyphs pop crisply */
+  /* 3c. Subtle center contrast pocket for M3E on-container glyph readability */
   backing = cairo_pattern_create_radial (dw * 0.50, dh * 0.53, 0.0,
                                          dw * 0.50, dh * 0.53, dw * 0.36);
-  cairo_pattern_add_color_stop_rgba (backing, 0.0, 0.0, 0.0, 0.0, 0.22);
+  cairo_pattern_add_color_stop_rgba (backing, 0.0, 0.0, 0.0, 0.0, 0.20);
   cairo_pattern_add_color_stop_rgba (backing, 1.0, 0.0, 0.0, 0.0, 0.0);
   cairo_set_source (cr, backing);
   cairo_paint (cr);
@@ -194,7 +226,7 @@ on_glass_icon_draw (GtkDrawingArea *area,
   }
 
   /* 4. Inner glass wall bevel */
-  ha_cairo_smooth_rounded_rect (cr, 1.5, 1.5, dw - 3.0, dh - 3.0, MAX (ctx->radius - 1.0, 1.0));
+  ha_cairo_smooth_rounded_rect (cr, 1.5, 1.5, dw - 3.0, dh - 3.0, MAX (r - 1.0, 1.0));
   bevel = cairo_pattern_create_linear (0.0, 0.0, dw * 0.65, dh * 0.65);
   cairo_pattern_add_color_stop_rgba (bevel, 0.0, 1.0, 1.0, 1.0, 0.24);
   cairo_pattern_add_color_stop_rgba (bevel, 0.55, 1.0, 1.0, 1.0, 0.0);
@@ -206,11 +238,11 @@ on_glass_icon_draw (GtkDrawingArea *area,
   cairo_restore (cr);
 
   /* 5. Outer prismatic specular rim (45-deg bright white TL -> soft mid -> caustic BR) */
-  ha_cairo_smooth_rounded_rect (cr, 0.75, 0.75, dw - 1.5, dh - 1.5, ctx->radius);
+  ha_cairo_smooth_rounded_rect (cr, 0.75, 0.75, dw - 1.5, dh - 1.5, r);
   rim = cairo_pattern_create_linear (0.0, 0.0, dw, dh);
   cairo_pattern_add_color_stop_rgba (rim, 0.0, 1.0, 1.0, 1.0, prelight ? 0.94 : 0.84);
   cairo_pattern_add_color_stop_rgba (rim, 0.45, 0.94, 0.97, 1.0, 0.14);
-  cairo_pattern_add_color_stop_rgba (rim, 1.0, spec->cr, spec->cg, spec->cb, prelight ? 0.70 : 0.56);
+  cairo_pattern_add_color_stop_rgba (rim, 1.0, cr_h, cg_h, cb_h, prelight ? 0.72 : 0.58);
   cairo_set_source (cr, rim);
   cairo_set_line_width (cr, 1.25);
   cairo_stroke (cr);
@@ -262,12 +294,14 @@ build_glass_icon_widget (HaWallpaper *wp,
   GtkWidget *overlay = gtk_overlay_new ();
   GtkWidget *bg = gtk_drawing_area_new ();
   GlassIconCtx *ctx = g_new0 (GlassIconCtx, 1);
+  HaGlassTint valid_tint = (tint >= HA_GLASS_TINT_AMBER && tint <= HA_GLASS_TINT_CLEAR)
+    ? tint : HA_GLASS_TINT_CLEAR;
 
   ctx->wp = wp;
   ctx->overlay = overlay;
   ctx->root_ref = root_ref;
   ctx->bg_area = bg;
-  ctx->tint = (tint >= HA_GLASS_TINT_AMBER && tint <= HA_GLASS_TINT_CLEAR) ? tint : HA_GLASS_TINT_CLEAR;
+  ctx->tint = valid_tint;
   ctx->radius = radius;
 
   gtk_widget_add_css_class (overlay, "ha-glass-icon");
@@ -293,6 +327,7 @@ build_glass_icon_widget (HaWallpaper *wp,
     gtk_image_set_pixel_size (GTK_IMAGE (img), glyph_px);
     gtk_widget_set_halign (img, GTK_ALIGN_CENTER);
     gtk_widget_set_valign (img, GTK_ALIGN_CENTER);
+    gtk_widget_add_css_class (img, TINT_SPECS[valid_tint].glyph_cls);
     gtk_overlay_add_overlay (GTK_OVERLAY (overlay), img);
   }
 

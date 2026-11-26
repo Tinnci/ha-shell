@@ -61,6 +61,14 @@ gboolean ha_wallpaper_toggle_pinned_app (HaWallpaper *wp, const char *app_id);
 
 cairo_surface_t *ha_wallpaper_get_base_surface (HaWallpaper *wp);
 cairo_surface_t *ha_wallpaper_get_glass_surface (HaWallpaper *wp);
+double ha_wallpaper_get_seed_hue (HaWallpaper *wp);
+void ha_wallpaper_get_tonal_rgb (HaWallpaper *wp,
+                                 double       hue_offset,
+                                 double       saturation,
+                                 double       lightness,
+                                 double      *r,
+                                 double      *g,
+                                 double      *b);
 
 GPtrArray *ha_wallpaper_scan_photos (void);
 gboolean ha_wallpaper_next_photo (HaWallpaper *wp);
