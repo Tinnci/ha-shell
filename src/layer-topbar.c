@@ -3,11 +3,14 @@
 #include "ha-i18n.h"
 
 #include <gtk4-layer-shell.h>
+#include <math.h>
 
 struct _HaLayerTopbar {
   GtkWindow *window;
   GtkLabel *clock_label;
   GtkLabel *date_label;
+  GtkWidget *home_btn;
+  GtkLabel *home_label;
   GtkWidget *ha_dot;
   GtkLabel *weather_label;
   GtkLabel *ha_label;
@@ -20,6 +23,8 @@ struct _HaLayerTopbar {
   HaTopbarActionFunc on_control_center;
   HaTopbarActionFunc on_voice_clicked;
   HaTopbarActionFunc on_settings_clicked;
+  HaTopbarActionFunc on_home_clicked;
+  gpointer home_user_data;
   gpointer user_data;
 };
 
@@ -45,6 +50,25 @@ on_settings_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
   (void) button;
   if (topbar->on_settings_clicked != NULL)
     topbar->on_settings_clicked (topbar->user_data);
+}
+
+static void
+on_home_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
+{
+  (void) button;
+  if (topbar->on_home_clicked != NULL)
+    topbar->on_home_clicked (topbar->home_user_data);
+}
+
+static void
+on_topbar_drag_end (GtkGestureDrag *gesture,
+                    double          offset_x,
+                    double          offset_y,
+                    HaLayerTopbar  *topbar)
+{
+  (void) gesture;
+  if (offset_y >= 28.0 && fabs (offset_y) > fabs (offset_x) && topbar->on_control_center != NULL)
+    topbar->on_control_center (topbar->user_data);
 }
 
 HaLayerTopbar *
@@ -93,6 +117,22 @@ ha_layer_topbar_new (GtkApplication     *app,
   gtk_widget_add_css_class (GTK_WIDGET (topbar->date_label), "ha-topbar-date");
   gtk_box_append (GTK_BOX (left_box), GTK_WIDGET (topbar->clock_label));
   gtk_box_append (GTK_BOX (left_box), GTK_WIDGET (topbar->date_label));
+
+  {
+    GtkWidget *hbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *hic = gtk_image_new_from_icon_name ("go-home-symbolic");
+    gtk_image_set_pixel_size (GTK_IMAGE (hic), 14);
+    topbar->home_btn = gtk_button_new ();
+    gtk_widget_add_css_class (topbar->home_btn, "ha-pill-button");
+    gtk_widget_add_css_class (topbar->home_btn, "ha-home-pill");
+    topbar->home_label = GTK_LABEL (gtk_label_new (zh ? "返回桌面" : "Home"));
+    gtk_box_append (GTK_BOX (hbox), hic);
+    gtk_box_append (GTK_BOX (hbox), GTK_WIDGET (topbar->home_label));
+    gtk_button_set_child (GTK_BUTTON (topbar->home_btn), hbox);
+    gtk_widget_set_visible (topbar->home_btn, FALSE);
+    g_signal_connect (topbar->home_btn, "clicked", G_CALLBACK (on_home_button_clicked), topbar);
+    gtk_box_append (GTK_BOX (left_box), topbar->home_btn);
+  }
 
   right_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_set_valign (right_box, GTK_ALIGN_CENTER);
@@ -151,6 +191,11 @@ ha_layer_topbar_new (GtkApplication     *app,
 
   gtk_box_append (GTK_BOX (bar), left_box);
   gtk_box_append (GTK_BOX (bar), right_box);
+  {
+    GtkGesture *down_drag = gtk_gesture_drag_new ();
+    g_signal_connect (down_drag, "drag-end", G_CALLBACK (on_topbar_drag_end), topbar);
+    gtk_widget_add_controller (bar, GTK_EVENT_CONTROLLER (down_drag));
+  }
   gtk_window_set_child (topbar->window, bar);
 
   if (!windowed)
@@ -244,4 +289,36 @@ ha_layer_topbar_update_sys (HaLayerTopbar     *topbar,
   else
     batt_txt = g_strdup ("AC");
   gtk_label_set_text (topbar->batt_label, batt_txt);
+}
+
+void
+ha_layer_topbar_set_home_callback (HaLayerTopbar      *topbar,
+                                   HaTopbarActionFunc  on_home_clicked,
+                                   gpointer            user_data)
+{
+  g_return_if_fail (topbar != NULL);
+  topbar->on_home_clicked = on_home_clicked;
+  topbar->home_user_data = user_data;
+}
+
+void
+ha_layer_topbar_update_running_apps (HaLayerTopbar *topbar,
+                                     guint          running_count)
+{
+  g_autofree char *txt = NULL;
+  gboolean zh;
+
+  g_return_if_fail (topbar != NULL);
+  if (topbar->home_btn == NULL)
+    return;
+
+  if (running_count == 0) {
+    gtk_widget_set_visible (topbar->home_btn, FALSE);
+    return;
+  }
+
+  zh = ha_i18n_language_is_zh ();
+  txt = g_strdup_printf (zh ? "返回桌面 (%u)" : "Home (%u)", running_count);
+  gtk_label_set_text (topbar->home_label, txt);
+  gtk_widget_set_visible (topbar->home_btn, TRUE);
 }

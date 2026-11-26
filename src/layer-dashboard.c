@@ -6,6 +6,7 @@
 #include "ha-i18n.h"
 
 #include <gtk4-layer-shell.h>
+#include <math.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -84,6 +85,8 @@ struct _HaLayerDashboard {
   gboolean file_seen;
   gboolean available;
   gboolean initial_scrolled;
+  guint initial_scroll_id;
+  guint initial_scroll_tries;
 
   HaDashboardOverlayAction on_open_controls;
   HaDashboardOverlayAction on_open_apps;
@@ -322,14 +325,44 @@ on_carousel_page_changed (AdwCarousel *carousel, guint index, HaLayerDashboard *
     ha_wallpaper_touch (dash->wallpaper);
 }
 
+static gboolean
+on_initial_scroll_tick (gpointer user_data)
+{
+  HaLayerDashboard *dash = user_data;
+  if (dash->initial_scrolled || dash->page_bento == NULL) {
+    dash->initial_scroll_id = 0;
+    return G_SOURCE_REMOVE;
+  }
+  if (gtk_widget_get_width (GTK_WIDGET (dash->carousel)) <= 100 &&
+      ++dash->initial_scroll_tries < 40) {
+    return G_SOURCE_CONTINUE;
+  }
+
+  dash->initial_scrolled = TRUE;
+  adw_carousel_scroll_to (dash->carousel, dash->page_bento, FALSE);
+  if (dash->wallpaper != NULL)
+    ha_wallpaper_touch (dash->wallpaper);
+  dash->initial_scroll_id = 0;
+  return G_SOURCE_REMOVE;
+}
+
 static void
 on_dashboard_mapped (GtkWidget *widget, HaLayerDashboard *dash)
 {
   (void) widget;
-  if (!dash->initial_scrolled && dash->page_bento != NULL) {
-    dash->initial_scrolled = TRUE;
-    adw_carousel_scroll_to (dash->carousel, dash->page_bento, FALSE);
-  }
+  if (!dash->initial_scrolled && dash->page_bento != NULL && dash->initial_scroll_id == 0)
+    dash->initial_scroll_id = g_timeout_add (25, on_initial_scroll_tick, dash);
+}
+
+static void
+on_dock_drag_end (GtkGestureDrag   *gesture,
+                  double            offset_x,
+                  double            offset_y,
+                  HaLayerDashboard *dash)
+{
+  (void) gesture;
+  if (offset_y <= -36.0 && fabs (offset_y) > fabs (offset_x) && dash->on_open_apps != NULL)
+    dash->on_open_apps (dash->user_data);
 }
 
 static void
@@ -1189,6 +1222,7 @@ ha_layer_dashboard_new (GtkApplication             *app,
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("go-home-symbolic", zh ? "主页 Bento" : "Home Bento", "badge-amber", G_CALLBACK (on_scroll_page_clicked), dash, 1));
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("view-grid-symbolic", zh ? "全部房间" : "Rooms", "badge-teal", G_CALLBACK (on_scroll_page_clicked), dash, 2));
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("audio-x-generic-symbolic", zh ? "媒体播放" : "Media", "badge-rose", G_CALLBACK (on_scroll_page_clicked), dash, 0));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("view-app-grid-symbolic", zh ? "应用与多任务" : "Apps & Recents", "badge-blue", G_CALLBACK (on_open_apps_cb), dash, -1));
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("preferences-system-time-symbolic", zh ? "待机表盘" : "Standby Clock", "badge-indigo", G_CALLBACK (on_open_standby_cb), dash, -1));
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("preferences-other-symbolic", zh ? "控制中心" : "Controls", "badge-blue", G_CALLBACK (on_open_controls_cb), dash, -1));
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("emblem-system-symbolic", zh ? "设置" : "Settings", "badge-slate", G_CALLBACK (on_open_settings_cb), dash, -1));
@@ -1197,6 +1231,11 @@ ha_layer_dashboard_new (GtkApplication             *app,
   gtk_widget_set_vexpand (dock_wrap, FALSE);
   gtk_widget_set_vexpand (dock_glass, FALSE);
   gtk_widget_set_valign (dock_glass, GTK_ALIGN_CENTER);
+  {
+    GtkGesture *swipe_up = gtk_gesture_drag_new ();
+    g_signal_connect (swipe_up, "drag-end", G_CALLBACK (on_dock_drag_end), dash);
+    gtk_widget_add_controller (dock_wrap, GTK_EVENT_CONTROLLER (swipe_up));
+  }
   indicator = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_size_request (indicator, 128, 4);
   gtk_widget_set_halign (indicator, GTK_ALIGN_CENTER);
@@ -1240,6 +1279,7 @@ ha_layer_dashboard_free (HaLayerDashboard *dash)
 
   if (dash->wallpaper != NULL && dash->wp_listener_id != 0)
     ha_wallpaper_remove_listener (dash->wallpaper, dash->wp_listener_id);
+  g_clear_handle_id (&dash->initial_scroll_id, g_source_remove);
   if (dash->cancellable != NULL)
     g_cancellable_cancel (dash->cancellable);
   if (dash->monitor != NULL)
@@ -1279,6 +1319,29 @@ ha_layer_dashboard_scroll_to_page (HaLayerDashboard *dash, guint page_index)
   target = adw_carousel_get_nth_page (dash->carousel, page_index);
   if (target != NULL)
     adw_carousel_scroll_to (dash->carousel, target, TRUE);
+}
+
+JsonObject *
+ha_layer_dashboard_find_card (HaLayerDashboard *dash, const char *card_id)
+{
+  JsonObject *root;
+  JsonArray *pages;
+
+  if (dash == NULL || dash->model == NULL || dash->model->root == NULL ||
+      card_id == NULL || *card_id == '\0')
+    return NULL;
+
+  root = json_node_get_object (dash->model->root);
+  pages = ha_dashboard_array (root, "pages");
+  for (guint p = 0; pages != NULL && p < json_array_get_length (pages); p++) {
+    JsonArray *cards = ha_dashboard_array (json_array_get_object_element (pages, p), "cards");
+    for (guint c = 0; cards != NULL && c < json_array_get_length (cards); c++) {
+      JsonObject *card = json_array_get_object_element (cards, c);
+      if (g_strcmp0 (ha_dashboard_string (card, "id"), card_id) == 0)
+        return card;
+    }
+  }
+  return NULL;
 }
 
 void

@@ -12,6 +12,7 @@
 #include "layer-topbar.h"
 #include "power-key.h"
 #include "sys-status.h"
+#include "toplevel-manager.h"
 #include "wallpaper.h"
 
 #ifndef HA_SHELL_DATADIR
@@ -28,6 +29,7 @@ struct _HaShellApp {
   HaLayerDashboard *dashboard;
   HaLayerOverlay *overlay;
   HaPowerKey *power_key;
+  HaToplevelManager *toplevels;
   GCancellable *cancellable;
   guint clock_source_id;
   guint sys_source_id;
@@ -90,6 +92,30 @@ note_user_activity (gpointer user_data)
 {
   HaShellApp *shell = user_data;
   shell->last_activity_us = g_get_monotonic_time ();
+}
+
+static void
+on_toplevels_changed (HaToplevelManager *mgr, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  guint count = ha_toplevel_manager_get_count (mgr);
+  if (shell->topbar != NULL)
+    ha_layer_topbar_update_running_apps (shell->topbar, count);
+  if (shell->overlay != NULL)
+    ha_layer_overlay_refresh_recents (shell->overlay);
+}
+
+static void
+on_home_clicked (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  note_user_activity (shell);
+  if (shell->toplevels != NULL)
+    ha_toplevel_manager_minimize_all (shell->toplevels);
+  if (shell->overlay != NULL)
+    ha_layer_overlay_hide (shell->overlay);
+  if (shell->dashboard != NULL)
+    ha_layer_dashboard_scroll_home (shell->dashboard);
 }
 
 static void
@@ -359,8 +385,16 @@ on_dashboard_summary (gboolean    ha_live,
 
   if (shell->topbar != NULL)
     ha_layer_topbar_update_status (shell->topbar, ha_live, weather_summary, ha_summary, NULL, FALSE);
-  if (shell->overlay != NULL)
+  if (shell->overlay != NULL) {
     ha_layer_overlay_update_standby_info (shell->overlay, weather_summary, room_summary, ha_live);
+    if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_DEVICE &&
+        shell->dashboard != NULL) {
+      const char *active_id = ha_layer_overlay_get_active_device_id (shell->overlay);
+      JsonObject *card = ha_layer_dashboard_find_card (shell->dashboard, active_id);
+      if (card != NULL)
+        ha_layer_overlay_refresh_device_card (shell->overlay, card);
+    }
+  }
 }
 
 static void
@@ -468,6 +502,11 @@ on_app_activate (GApplication *gapp, gpointer user_data)
                                              on_dashboard_summary,
                                              shell);
   shell->overlay = ha_layer_overlay_new (app, shell->windowed, shell->dbus_compat, shell->wallpaper);
+  shell->toplevels = ha_toplevel_manager_new (on_toplevels_changed, shell);
+  ha_toplevel_manager_start_gdk (shell->toplevels, gdk_display_get_default ());
+  ha_layer_topbar_set_home_callback (shell->topbar, on_home_clicked, shell);
+  ha_layer_topbar_update_running_apps (shell->topbar, ha_toplevel_manager_get_count (shell->toplevels));
+  ha_layer_overlay_set_toplevel_manager (shell->overlay, shell->toplevels);
   ha_layer_overlay_set_refresh_callback (shell->overlay, on_overlay_refresh_dashboard, shell);
   ha_layer_dashboard_set_device_callback (shell->dashboard, on_open_device_detail, shell);
   ha_layer_dashboard_set_activity_callback (shell->dashboard, note_user_activity, shell);
@@ -491,7 +530,7 @@ on_app_activate (GApplication *gapp, gpointer user_data)
     gtk_overlay_add_overlay (GTK_OVERLAY (root_overlay), ha_layer_overlay_get_sheet_widget (shell->overlay));
 
     shell->windowed_host = GTK_WINDOW (gtk_application_window_new (app));
-    gtk_window_set_title (shell->windowed_host, "HA Shell 0.3");
+    gtk_window_set_title (shell->windowed_host, "HA Shell 0.4");
     gtk_window_set_default_size (shell->windowed_host, 1280, 800);
     gtk_widget_add_css_class (GTK_WIDGET (shell->windowed_host), "ha-shell-root");
     gtk_window_set_child (shell->windowed_host, root_overlay);
@@ -546,6 +585,7 @@ ha_shell_app_free (HaShellApp *shell)
   if (shell->wallpaper != NULL && shell->wp_listener_id != 0)
     ha_wallpaper_remove_listener (shell->wallpaper, shell->wp_listener_id);
   g_clear_pointer (&shell->power_key, ha_power_key_free);
+  g_clear_pointer (&shell->toplevels, ha_toplevel_manager_free);
   if (shell->cancellable != NULL)
     g_cancellable_cancel (shell->cancellable);
   g_clear_object (&shell->cancellable);

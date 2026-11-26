@@ -39,6 +39,8 @@ void ha_layer_dashboard_update_diagnostics (HaLayerDashboard  *dashboard,
                                             const HaStatusModel *model);
 void ha_layer_dashboard_scroll_home (HaLayerDashboard *dashboard);
 void ha_layer_dashboard_scroll_to_page (HaLayerDashboard *dashboard, guint page_index);
+JsonObject *ha_layer_dashboard_find_card (HaLayerDashboard *dashboard,
+                                          const char       *card_id);
 void ha_layer_dashboard_set_device_callback (HaLayerDashboard          *dashboard,
                                              HaDashboardDeviceCallback  callback,
                                              gpointer                   user_data);

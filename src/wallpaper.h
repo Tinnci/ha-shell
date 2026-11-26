@@ -55,6 +55,10 @@ void ha_wallpaper_set_photo_rotate_s (HaWallpaper *wp, int seconds);
 int ha_wallpaper_get_standby_timeout_s (const HaWallpaper *wp);
 void ha_wallpaper_set_standby_timeout_s (HaWallpaper *wp, int seconds);
 
+const GPtrArray *ha_wallpaper_get_pinned_apps (const HaWallpaper *wp);
+gboolean ha_wallpaper_is_app_pinned (const HaWallpaper *wp, const char *app_id);
+gboolean ha_wallpaper_toggle_pinned_app (HaWallpaper *wp, const char *app_id);
+
 cairo_surface_t *ha_wallpaper_get_base_surface (HaWallpaper *wp);
 cairo_surface_t *ha_wallpaper_get_glass_surface (HaWallpaper *wp);
 

@@ -32,3 +32,10 @@ void ha_layer_topbar_update_status (HaLayerTopbar *topbar,
 
 void ha_layer_topbar_update_sys (HaLayerTopbar     *topbar,
                                  const HaSysStatus *sys);
+
+void ha_layer_topbar_set_home_callback (HaLayerTopbar      *topbar,
+                                        HaTopbarActionFunc  on_home_clicked,
+                                        gpointer            user_data);
+
+void ha_layer_topbar_update_running_apps (HaLayerTopbar *topbar,
+                                          guint          running_count);

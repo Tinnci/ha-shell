@@ -662,7 +662,7 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_preferences_group_set_title (ADW_PREFERENCES_GROUP (grp), zh ? "系统与关于" : "System & About");
 
     GtkWidget *r_ver = adw_action_row_new ();
-    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (r_ver), "ha-shell 0.3.0");
+    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (r_ver), "ha-shell 0.4.0");
     adw_action_row_set_subtitle (ADW_ACTION_ROW (r_ver), "Inspired by x08A-HomeView-Pro8 · Native GTK4 + libadwaita + gtk4-layer-shell");
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), r_ver);
 

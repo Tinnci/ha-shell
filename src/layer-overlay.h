@@ -3,6 +3,7 @@
 #include "dbus-compat.h"
 #include "ha-status-model.h"
 #include "ha-voice-motion.h"
+#include "toplevel-manager.h"
 #include "wallpaper.h"
 
 #include <gtk/gtk.h>
@@ -31,10 +32,15 @@ void ha_layer_overlay_free (HaLayerOverlay *overlay);
 void ha_layer_overlay_set_refresh_callback (HaLayerOverlay         *overlay,
                                             HaOverlayActionCallback callback,
                                             gpointer                user_data);
+void ha_layer_overlay_set_toplevel_manager (HaLayerOverlay    *overlay,
+                                            HaToplevelManager *toplevels);
+void ha_layer_overlay_refresh_recents (HaLayerOverlay *overlay);
 
 void ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode);
 void ha_layer_overlay_show_settings_page (HaLayerOverlay *overlay, const char *page_name);
 void ha_layer_overlay_show_device_card (HaLayerOverlay *overlay, JsonObject *card);
+void ha_layer_overlay_refresh_device_card (HaLayerOverlay *overlay, JsonObject *card);
+const char *ha_layer_overlay_get_active_device_id (const HaLayerOverlay *overlay);
 void ha_layer_overlay_hide (HaLayerOverlay *overlay);
 HaOverlayMode ha_layer_overlay_get_mode (const HaLayerOverlay *overlay);
 

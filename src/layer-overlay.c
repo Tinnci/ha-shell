@@ -19,7 +19,11 @@ struct _HaLayerOverlay {
   GtkDrawingArea *voice_canvas;
   GtkLabel *voice_summary;
   GtkLabel *voice_detail;
+  GtkWidget *recents_section;
+  GtkWidget *recents_box;
+  GtkSearchEntry *apps_search;
   GtkFlowBox *apps_grid;
+  HaToplevelManager *toplevels;
 
   /* Device detail sheet */
   GtkImage *device_icon;
@@ -28,6 +32,7 @@ struct _HaLayerOverlay {
   GtkLabel *device_value;
   GtkLabel *device_detail;
   GtkWidget *device_actions_box;
+  char *active_device_id;
   HaOverlayActionCallback on_refresh;
   gpointer refresh_user_data;
 
@@ -235,6 +240,111 @@ on_brightness_changed (GtkRange *range, HaLayerOverlay *overlay)
 }
 
 static void
+on_recent_activate_clicked (GtkButton *button, HaLayerOverlay *overlay)
+{
+  guint id = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (button), "ha-toplevel-id"));
+  if (overlay->toplevels != NULL && id != 0)
+    ha_toplevel_manager_activate (overlay->toplevels, id);
+  ha_layer_overlay_hide (overlay);
+}
+
+static void
+on_recent_close_clicked (GtkButton *button, HaLayerOverlay *overlay)
+{
+  guint id = GPOINTER_TO_UINT (g_object_get_data (G_OBJECT (button), "ha-toplevel-id"));
+  if (overlay->toplevels != NULL && id != 0)
+    ha_toplevel_manager_close (overlay->toplevels, id);
+}
+
+static GIcon *
+find_icon_for_app_id (const char *app_id)
+{
+  GList *apps;
+  GIcon *found = NULL;
+  if (app_id == NULL || *app_id == '\0')
+    return NULL;
+
+  apps = g_app_info_get_all ();
+  for (GList *l = apps; l != NULL; l = l->next) {
+    GAppInfo *info = G_APP_INFO (l->data);
+    const char *id = g_app_info_get_id (info);
+    if (id != NULL &&
+        (g_ascii_strcasecmp (id, app_id) == 0 ||
+         g_ascii_strncasecmp (id, app_id, strlen (app_id)) == 0)) {
+      GIcon *ic = g_app_info_get_icon (info);
+      if (ic != NULL)
+        found = g_object_ref (ic);
+      break;
+    }
+  }
+  g_list_free_full (apps, g_object_unref);
+  return found;
+}
+
+static void
+populate_recents (HaLayerOverlay *overlay)
+{
+  GtkWidget *child;
+  guint count;
+
+  if (overlay->recents_section == NULL || overlay->recents_box == NULL)
+    return;
+
+  while ((child = gtk_widget_get_first_child (overlay->recents_box)) != NULL)
+    gtk_box_remove (GTK_BOX (overlay->recents_box), child);
+
+  count = ha_toplevel_manager_get_count (overlay->toplevels);
+  gtk_widget_set_visible (overlay->recents_section, count > 0);
+  if (count == 0)
+    return;
+
+  for (guint i = 0; i < count; i++) {
+    const HaToplevelInfo *info = ha_toplevel_manager_get_nth (overlay->toplevels, i);
+    GtkWidget *chip, *sw_btn, *sw_box, *img, *lbl, *cls_btn;
+    g_autoptr (GIcon) gicon = NULL;
+    const char *title;
+
+    if (info == NULL)
+      continue;
+
+    chip = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_add_css_class (chip, "ha-recents-chip");
+    if (info->activated)
+      gtk_widget_add_css_class (chip, "active");
+
+    sw_btn = gtk_button_new ();
+    gtk_widget_add_css_class (sw_btn, "ha-recents-switch");
+    sw_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+    gicon = find_icon_for_app_id (info->app_id);
+    img = gicon != NULL ? gtk_image_new_from_gicon (gicon)
+                        : gtk_image_new_from_icon_name ("application-x-executable-symbolic");
+    gtk_image_set_pixel_size (GTK_IMAGE (img), 20);
+
+    title = (info->title != NULL && *info->title != '\0') ? info->title : info->app_id;
+    lbl = gtk_label_new (title != NULL && *title != '\0' ? title : "App");
+    gtk_label_set_ellipsize (GTK_LABEL (lbl), PANGO_ELLIPSIZE_END);
+    gtk_label_set_max_width_chars (GTK_LABEL (lbl), 18);
+
+    gtk_box_append (GTK_BOX (sw_box), img);
+    gtk_box_append (GTK_BOX (sw_box), lbl);
+    gtk_button_set_child (GTK_BUTTON (sw_btn), sw_box);
+    g_object_set_data (G_OBJECT (sw_btn), "ha-toplevel-id", GUINT_TO_POINTER (info->id));
+    g_signal_connect (sw_btn, "clicked", G_CALLBACK (on_recent_activate_clicked), overlay);
+
+    cls_btn = gtk_button_new_from_icon_name ("window-close-symbolic");
+    gtk_widget_add_css_class (cls_btn, "ha-recents-close");
+    g_object_set_data (G_OBJECT (cls_btn), "ha-toplevel-id", GUINT_TO_POINTER (info->id));
+    g_signal_connect (cls_btn, "clicked", G_CALLBACK (on_recent_close_clicked), overlay);
+
+    gtk_box_append (GTK_BOX (chip), sw_btn);
+    gtk_box_append (GTK_BOX (chip), cls_btn);
+    gtk_box_append (GTK_BOX (overlay->recents_box), chip);
+  }
+}
+
+static void populate_apps_grid (HaLayerOverlay *overlay);
+
+static void
 on_app_launch_clicked (GtkButton *button, HaLayerOverlay *overlay)
 {
   GAppInfo *info = g_object_get_data (G_OBJECT (button), "ha-app-info");
@@ -247,20 +357,83 @@ on_app_launch_clicked (GtkButton *button, HaLayerOverlay *overlay)
 }
 
 static void
+on_app_pin_clicked (GtkButton *button, HaLayerOverlay *overlay)
+{
+  const char *app_id = g_object_get_data (G_OBJECT (button), "ha-app-id");
+  if (overlay->wallpaper != NULL && app_id != NULL && *app_id != '\0') {
+    ha_wallpaper_toggle_pinned_app (overlay->wallpaper, app_id);
+    ha_wallpaper_save_prefs (overlay->wallpaper);
+    populate_apps_grid (overlay);
+  }
+}
+
+static int
+compare_apps_pinned_first (gconstpointer a, gconstpointer b, gpointer user_data)
+{
+  GAppInfo *ia = G_APP_INFO (a);
+  GAppInfo *ib = G_APP_INFO (b);
+  HaWallpaper *wp = user_data;
+  gboolean pa = ha_wallpaper_is_app_pinned (wp, g_app_info_get_id (ia));
+  gboolean pb = ha_wallpaper_is_app_pinned (wp, g_app_info_get_id (ib));
+  const char *na;
+  const char *nb;
+
+  if (pa != pb)
+    return pa ? -1 : 1;
+  na = g_app_info_get_display_name (ia);
+  nb = g_app_info_get_display_name (ib);
+  return g_ascii_strcasecmp (na != NULL ? na : "", nb != NULL ? nb : "");
+}
+
+static gboolean
+app_matches_query (GAppInfo *info, const char *query)
+{
+  g_autofree char *qlow = NULL;
+  const char *fields[3];
+  if (query == NULL || *query == '\0')
+    return TRUE;
+
+  qlow = g_ascii_strdown (query, -1);
+  fields[0] = g_app_info_get_display_name (info);
+  fields[1] = g_app_info_get_executable (info);
+  fields[2] = g_app_info_get_description (info);
+  for (int i = 0; i < 3; i++) {
+    if (fields[i] != NULL) {
+      g_autofree char *flow = g_ascii_strdown (fields[i], -1);
+      if (strstr (flow, qlow) != NULL)
+        return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+static void
 populate_apps_grid (HaLayerOverlay *overlay)
 {
   GList *apps;
-  int added = 0;
+  const char *query = overlay->apps_search != NULL
+    ? gtk_editable_get_text (GTK_EDITABLE (overlay->apps_search))
+    : "";
 
   gtk_flow_box_remove_all (overlay->apps_grid);
-  apps = g_app_info_get_all ();
-  for (GList *l = apps; l != NULL && added < 18; l = l->next) {
+  apps = g_list_sort_with_data (g_app_info_get_all (),
+                                compare_apps_pinned_first,
+                                overlay->wallpaper);
+  for (GList *l = apps; l != NULL; l = l->next) {
     GAppInfo *info = G_APP_INFO (l->data);
-    GtkWidget *btn, *box, *img, *lbl;
+    GtkWidget *card_overlay, *btn, *box, *img, *lbl, *pin_btn;
     GIcon *icon;
+    const char *app_id;
+    gboolean pinned;
 
-    if (!g_app_info_should_show (info))
+    if (!g_app_info_should_show (info) || !app_matches_query (info, query))
       continue;
+
+    app_id = g_app_info_get_id (info);
+    pinned = ha_wallpaper_is_app_pinned (overlay->wallpaper, app_id);
+
+    card_overlay = gtk_overlay_new ();
+    gtk_widget_add_css_class (card_overlay, "ha-app-card");
 
     btn = gtk_button_new ();
     gtk_widget_add_css_class (btn, "ha-app-tile");
@@ -281,10 +454,31 @@ populate_apps_grid (HaLayerOverlay *overlay)
     gtk_button_set_child (GTK_BUTTON (btn), box);
     g_object_set_data_full (G_OBJECT (btn), "ha-app-info", g_object_ref (info), g_object_unref);
     g_signal_connect (btn, "clicked", G_CALLBACK (on_app_launch_clicked), overlay);
-    gtk_flow_box_append (overlay->apps_grid, btn);
-    added++;
+
+    gtk_overlay_set_child (GTK_OVERLAY (card_overlay), btn);
+
+    if (app_id != NULL && *app_id != '\0') {
+      pin_btn = gtk_button_new_from_icon_name (pinned ? "starred-symbolic" : "non-starred-symbolic");
+      gtk_widget_add_css_class (pin_btn, "ha-app-pin-btn");
+      if (pinned)
+        gtk_widget_add_css_class (pin_btn, "pinned");
+      gtk_widget_set_halign (pin_btn, GTK_ALIGN_END);
+      gtk_widget_set_valign (pin_btn, GTK_ALIGN_START);
+      g_object_set_data_full (G_OBJECT (pin_btn), "ha-app-id", g_strdup (app_id), g_free);
+      g_signal_connect (pin_btn, "clicked", G_CALLBACK (on_app_pin_clicked), overlay);
+      gtk_overlay_add_overlay (GTK_OVERLAY (card_overlay), pin_btn);
+    }
+
+    gtk_flow_box_append (overlay->apps_grid, card_overlay);
   }
   g_list_free_full (apps, g_object_unref);
+}
+
+static void
+on_apps_search_changed (GtkSearchEntry *entry, HaLayerOverlay *overlay)
+{
+  (void) entry;
+  populate_apps_grid (overlay);
 }
 
 static GtkWidget *
@@ -416,8 +610,10 @@ build_apps_page (HaLayerOverlay *overlay)
   gboolean zh = ha_i18n_language_is_zh ();
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
   GtkWidget *hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-  GtkWidget *title = gtk_label_new (zh ? "应用启动器" : "Applications");
+  GtkWidget *title = gtk_label_new (zh ? "应用与多任务" : "Apps & Recents");
   GtkWidget *close_btn = gtk_button_new_from_icon_name ("window-close-symbolic");
+  GtkWidget *rec_lbl = gtk_label_new (zh ? "正在运行" : "Running Apps");
+  GtkWidget *rec_scroll = gtk_scrolled_window_new ();
   GtkWidget *scroll = gtk_scrolled_window_new ();
 
   gtk_widget_add_css_class (title, "ha-overlay-title");
@@ -428,17 +624,38 @@ build_apps_page (HaLayerOverlay *overlay)
   gtk_box_append (GTK_BOX (hdr), title);
   gtk_box_append (GTK_BOX (hdr), close_btn);
 
+  overlay->recents_section = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  gtk_widget_add_css_class (rec_lbl, "bento-card-caption");
+  gtk_label_set_xalign (GTK_LABEL (rec_lbl), 0.0f);
+  overlay->recents_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (rec_scroll), GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
+  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (rec_scroll), overlay->recents_box);
+  gtk_box_append (GTK_BOX (overlay->recents_section), rec_lbl);
+  gtk_box_append (GTK_BOX (overlay->recents_section), rec_scroll);
+  gtk_widget_set_visible (overlay->recents_section, FALSE);
+
+  overlay->apps_search = GTK_SEARCH_ENTRY (gtk_search_entry_new ());
+  gtk_widget_set_hexpand (GTK_WIDGET (overlay->apps_search), TRUE);
+  g_object_set (overlay->apps_search,
+                "placeholder-text",
+                zh ? "搜索已安装应用…" : "Search installed apps…",
+                NULL);
+  g_signal_connect (overlay->apps_search, "search-changed", G_CALLBACK (on_apps_search_changed), overlay);
+
   overlay->apps_grid = GTK_FLOW_BOX (gtk_flow_box_new ());
   gtk_flow_box_set_selection_mode (overlay->apps_grid, GTK_SELECTION_NONE);
-  gtk_flow_box_set_min_children_per_line (overlay->apps_grid, 3);
-  gtk_flow_box_set_max_children_per_line (overlay->apps_grid, 4);
+  gtk_flow_box_set_min_children_per_line (overlay->apps_grid, 4);
+  gtk_flow_box_set_max_children_per_line (overlay->apps_grid, 5);
   gtk_flow_box_set_column_spacing (overlay->apps_grid, 10);
   gtk_flow_box_set_row_spacing (overlay->apps_grid, 10);
 
-  gtk_widget_set_size_request (scroll, 540, 340);
+  gtk_widget_set_size_request (scroll, 760, 340);
+  gtk_widget_set_vexpand (scroll, TRUE);
   gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroll), GTK_WIDGET (overlay->apps_grid));
 
   gtk_box_append (GTK_BOX (box), hdr);
+  gtk_box_append (GTK_BOX (box), overlay->recents_section);
+  gtk_box_append (GTK_BOX (box), GTK_WIDGET (overlay->apps_search));
   gtk_box_append (GTK_BOX (box), scroll);
   return box;
 }
@@ -686,6 +903,7 @@ ha_layer_overlay_free (HaLayerOverlay *overlay)
     g_cancellable_cancel (overlay->cancellable);
   g_clear_object (&overlay->cancellable);
   g_clear_pointer (&overlay->settings_view, ha_settings_view_free);
+  g_clear_pointer (&overlay->active_device_id, g_free);
   if (overlay->window != NULL)
     gtk_window_destroy (overlay->window);
   g_free (overlay);
@@ -711,6 +929,11 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
     if (mode == HA_OVERLAY_MODE_SETTINGS) {
       gtk_widget_set_size_request (overlay->sheet_box, 920, 580);
       gtk_stack_set_visible_child_name (overlay->sheet_stack, "settings");
+    } else if (mode == HA_OVERLAY_MODE_APPS) {
+      gtk_widget_set_size_request (overlay->sheet_box, 820, 560);
+      populate_recents (overlay);
+      populate_apps_grid (overlay);
+      gtk_stack_set_visible_child_name (overlay->sheet_stack, "apps");
     } else {
       gtk_widget_set_size_request (overlay->sheet_box, 540, -1);
       if (mode == HA_OVERLAY_MODE_CONTROLS) {
@@ -719,9 +942,6 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
         gtk_stack_set_visible_child_name (overlay->sheet_stack, "controls");
       } else if (mode == HA_OVERLAY_MODE_VOICE) {
         gtk_stack_set_visible_child_name (overlay->sheet_stack, "voice");
-      } else if (mode == HA_OVERLAY_MODE_APPS) {
-        populate_apps_grid (overlay);
-        gtk_stack_set_visible_child_name (overlay->sheet_stack, "apps");
       } else if (mode == HA_OVERLAY_MODE_DEVICE) {
         gtk_stack_set_visible_child_name (overlay->sheet_stack, "device");
       }
@@ -755,30 +975,143 @@ ha_layer_overlay_show_settings_page (HaLayerOverlay *overlay, const char *page_n
 }
 
 void
-ha_layer_overlay_show_device_card (HaLayerOverlay *overlay, JsonObject *card)
+ha_layer_overlay_set_toplevel_manager (HaLayerOverlay    *overlay,
+                                       HaToplevelManager *toplevels)
 {
-  const char *card_id;
-  const char *title;
-  const char *icon;
-  const char *kind;
-  const char *value;
-  const char *detail;
-  JsonArray *actions;
+  g_return_if_fail (overlay != NULL);
+  overlay->toplevels = toplevels;
+}
+
+void
+ha_layer_overlay_refresh_recents (HaLayerOverlay *overlay)
+{
+  if (overlay != NULL && overlay->mode == HA_OVERLAY_MODE_APPS)
+    populate_recents (overlay);
+}
+
+static const char *
+localize_device_type (const char *type_str, gboolean zh)
+{
+  static const struct {
+    const char *id;
+    const char *zh;
+    const char *en;
+  } TYPES[] = {
+    { "light",   "灯光",   "Light" },
+    { "climate", "空调",   "Climate" },
+    { "fan",     "风扇",   "Fan" },
+    { "media",   "媒体",   "Media" },
+    { "sensor",  "传感器", "Sensor" },
+  };
+  if (type_str == NULL || *type_str == '\0')
+    return "";
+  for (guint i = 0; i < G_N_ELEMENTS (TYPES); i++) {
+    if (g_strcmp0 (TYPES[i].id, type_str) == 0)
+      return zh ? TYPES[i].zh : TYPES[i].en;
+  }
+  return type_str;
+}
+
+static const char *
+localize_action_label (const char *action_id, const char *fallback, gboolean zh)
+{
+  static const struct {
+    const char *id;
+    const char *zh;
+    const char *en;
+  } ACTIONS[] = {
+    { "toggle",      "开关",        "Toggle" },
+    { "power",       "电源",        "Power" },
+    { "brighten",    "亮度循环",    "Brightness" },
+    { "temp_down",   "降温 −",      "Temp −" },
+    { "temp_up",     "升温 +",      "Temp +" },
+    { "play_pause",  "播放 / 暂停", "Play / Pause" },
+    { "volume_down", "音量 −",      "Volume −" },
+    { "volume_up",   "音量 +",      "Volume +" },
+  };
+  for (guint i = 0; i < G_N_ELEMENTS (ACTIONS); i++) {
+    if (g_strcmp0 (ACTIONS[i].id, action_id) == 0)
+      return zh ? ACTIONS[i].zh : ACTIONS[i].en;
+  }
+  if (fallback != NULL && *fallback != '\0')
+    return fallback;
+  return action_id != NULL ? action_id : "";
+}
+
+static char *
+build_device_action_payload (const char *card_id, const char *action_id)
+{
+  g_autoptr (JsonBuilder) b = json_builder_new ();
+  g_autoptr (JsonNode) root = NULL;
+  json_builder_begin_object (b);
+  json_builder_set_member_name (b, "card");
+  json_builder_add_string_value (b, card_id);
+  json_builder_set_member_name (b, "action");
+  json_builder_add_string_value (b, action_id);
+  json_builder_end_object (b);
+  root = json_builder_get_root (b);
+  return json_to_string (root, FALSE);
+}
+
+static GtkWidget *
+make_device_action_btn (HaLayerOverlay *overlay,
+                        const char     *card_id,
+                        JsonObject     *act,
+                        const char     *label_override,
+                        gboolean        compact)
+{
+  gboolean zh = ha_i18n_language_is_zh ();
+  const char *act_id = ha_dashboard_string (act, "id");
+  const char *act_icon = ha_dashboard_string (act, "icon");
+  const char *raw_lbl = ha_dashboard_string (act, "label");
+  const char *lbl_text = label_override != NULL ? label_override
+                                                : localize_action_label (act_id, raw_lbl, zh);
+  GtkWidget *btn = gtk_button_new ();
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+
+  gtk_widget_set_halign (box, GTK_ALIGN_CENTER);
+  if (act_icon != NULL && *act_icon != '\0') {
+    GtkWidget *ic = gtk_image_new_from_icon_name (act_icon);
+    gtk_image_set_pixel_size (GTK_IMAGE (ic), 16);
+    gtk_box_append (GTK_BOX (box), ic);
+  }
+  if (!compact && lbl_text != NULL && *lbl_text != '\0')
+    gtk_box_append (GTK_BOX (box), gtk_label_new (lbl_text));
+  gtk_button_set_child (GTK_BUTTON (btn), box);
+
+  gtk_widget_add_css_class (btn, "bento-action-btn");
+  gtk_widget_add_css_class (btn, compact ? "ha-device-stepper-btn" : "ha-device-sheet-btn");
+  if (ha_dashboard_bool (act, "active"))
+    gtk_widget_add_css_class (btn, "active");
+  if (!compact)
+    gtk_widget_set_hexpand (btn, TRUE);
+  g_object_set_data_full (G_OBJECT (btn),
+                          "ha-action-payload",
+                          build_device_action_payload (card_id, act_id),
+                          g_free);
+  g_signal_connect (btn, "clicked", G_CALLBACK (on_device_action_clicked), overlay);
+  return btn;
+}
+
+static void
+render_device_card (HaLayerOverlay *overlay, JsonObject *card)
+{
+  gboolean zh = ha_i18n_language_is_zh ();
+  const char *card_id = ha_dashboard_string (card, "id");
+  const char *title = ha_dashboard_string (card, "title");
+  const char *icon = ha_dashboard_string (card, "icon");
+  const char *dtype = ha_dashboard_string (card, "type");
+  const char *value = ha_dashboard_string (card, "value");
+  const char *detail = ha_dashboard_string (card, "detail");
+  JsonArray *actions = ha_dashboard_array (card, "actions");
   GtkWidget *child;
 
-  g_return_if_fail (overlay != NULL && card != NULL);
-
-  card_id = ha_dashboard_string (card, "id");
-  title = ha_dashboard_string (card, "title");
-  icon = ha_dashboard_string (card, "icon");
-  kind = ha_dashboard_string (card, "kind");
-  value = ha_dashboard_string (card, "value");
-  detail = ha_dashboard_string (card, "detail");
-  actions = ha_dashboard_array (card, "actions");
+  g_free (overlay->active_device_id);
+  overlay->active_device_id = g_strdup (card_id);
 
   gtk_image_set_from_icon_name (overlay->device_icon, icon && *icon ? icon : "kukui-sensor-symbolic");
   gtk_label_set_text (overlay->device_title, title && *title ? title : "Device");
-  gtk_label_set_text (overlay->device_kind, kind && *kind ? kind : "");
+  gtk_label_set_text (overlay->device_kind, localize_device_type (dtype, zh));
   gtk_label_set_text (overlay->device_value, value && *value ? value : "--");
   gtk_label_set_text (overlay->device_detail, detail && *detail ? detail : "");
 
@@ -787,56 +1120,81 @@ ha_layer_overlay_show_device_card (HaLayerOverlay *overlay, JsonObject *card)
 
   if (actions != NULL && card_id != NULL) {
     guint n = json_array_get_length (actions);
+    JsonObject *down_act = NULL;
+    JsonObject *up_act = NULL;
     GtkWidget *row = NULL;
+    guint regular_idx = 0;
+
+    for (guint i = 0; i < n; i++) {
+      JsonNode *node = json_array_get_element (actions, i);
+      JsonObject *act = JSON_NODE_HOLDS_OBJECT (node) ? json_node_get_object (node) : NULL;
+      const char *aid = act != NULL ? ha_dashboard_string (act, "id") : NULL;
+      if (aid == NULL)
+        continue;
+      if (g_strcmp0 (aid, "temp_down") == 0 || g_strcmp0 (aid, "volume_down") == 0)
+        down_act = act;
+      else if (g_strcmp0 (aid, "temp_up") == 0 || g_strcmp0 (aid, "volume_up") == 0)
+        up_act = act;
+    }
+
+    if (down_act != NULL && up_act != NULL) {
+      GtkWidget *srow = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+      GtkWidget *slbl = gtk_label_new (value && *value ? value : "--");
+      gtk_widget_add_css_class (srow, "ha-device-stepper-row");
+      gtk_widget_add_css_class (slbl, "ha-overlay-title");
+      gtk_widget_set_hexpand (slbl, TRUE);
+      gtk_box_append (GTK_BOX (srow), make_device_action_btn (overlay, card_id, down_act, NULL, TRUE));
+      gtk_box_append (GTK_BOX (srow), slbl);
+      gtk_box_append (GTK_BOX (srow), make_device_action_btn (overlay, card_id, up_act, NULL, TRUE));
+      gtk_box_append (GTK_BOX (overlay->device_actions_box), srow);
+    }
+
     for (guint i = 0; i < n && i < 8; i++) {
       JsonNode *node = json_array_get_element (actions, i);
       JsonObject *act;
       const char *act_id;
-      const char *act_label;
-      GtkWidget *btn;
-      g_autoptr (JsonBuilder) b = NULL;
-      g_autoptr (JsonNode) root = NULL;
-      char *payload;
 
       if (!JSON_NODE_HOLDS_OBJECT (node))
         continue;
       act = json_node_get_object (node);
       act_id = ha_dashboard_string (act, "id");
-      act_label = ha_dashboard_string (act, "label");
       if (act_id == NULL)
         continue;
-      if (act_label == NULL || *act_label == '\0')
-        act_label = act_id;
+      if (down_act != NULL && up_act != NULL && (act == down_act || act == up_act))
+        continue;
 
-      if (row == NULL || (i % 2) == 0) {
+      if (row == NULL || (regular_idx % 2) == 0) {
         row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
         gtk_box_set_homogeneous (GTK_BOX (row), TRUE);
         gtk_box_append (GTK_BOX (overlay->device_actions_box), row);
       }
-
-      b = json_builder_new ();
-      json_builder_begin_object (b);
-      json_builder_set_member_name (b, "card");
-      json_builder_add_string_value (b, card_id);
-      json_builder_set_member_name (b, "action");
-      json_builder_add_string_value (b, act_id);
-      json_builder_end_object (b);
-      root = json_builder_get_root (b);
-      payload = json_to_string (root, FALSE);
-
-      btn = gtk_button_new_with_label (act_label);
-      gtk_widget_add_css_class (btn, "bento-action-btn");
-      gtk_widget_add_css_class (btn, "ha-device-sheet-btn");
-      if (ha_dashboard_bool (act, "active"))
-        gtk_widget_add_css_class (btn, "active");
-      gtk_widget_set_hexpand (btn, TRUE);
-      g_object_set_data_full (G_OBJECT (btn), "ha-action-payload", payload, g_free);
-      g_signal_connect (btn, "clicked", G_CALLBACK (on_device_action_clicked), overlay);
-      gtk_box_append (GTK_BOX (row), btn);
+      gtk_box_append (GTK_BOX (row), make_device_action_btn (overlay, card_id, act, NULL, FALSE));
+      regular_idx++;
     }
   }
+}
 
+void
+ha_layer_overlay_show_device_card (HaLayerOverlay *overlay, JsonObject *card)
+{
+  g_return_if_fail (overlay != NULL && card != NULL);
+  render_device_card (overlay, card);
   ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_DEVICE);
+}
+
+void
+ha_layer_overlay_refresh_device_card (HaLayerOverlay *overlay, JsonObject *card)
+{
+  if (overlay == NULL || card == NULL || overlay->mode != HA_OVERLAY_MODE_DEVICE)
+    return;
+  if (g_strcmp0 (overlay->active_device_id, ha_dashboard_string (card, "id")) == 0)
+    render_device_card (overlay, card);
+}
+
+const char *
+ha_layer_overlay_get_active_device_id (const HaLayerOverlay *overlay)
+{
+  return overlay != NULL ? overlay->active_device_id : NULL;
 }
 
 void
@@ -845,6 +1203,7 @@ ha_layer_overlay_hide (HaLayerOverlay *overlay)
   g_return_if_fail (overlay != NULL);
 
   overlay->mode = HA_OVERLAY_MODE_NONE;
+  g_clear_pointer (&overlay->active_device_id, g_free);
   sync_voice_timer (overlay);
   if (overlay->windowed)
     gtk_widget_set_visible (overlay->backdrop, FALSE);

@@ -24,6 +24,7 @@ struct _HaWallpaper {
   gboolean night_glass;
   int photo_rotate_s;
   int standby_timeout_s;
+  GPtrArray *pinned_apps;
   char *photo_path;
   cairo_surface_t *base_surface;
   cairo_surface_t *glass_surface;
@@ -338,6 +339,7 @@ ha_wallpaper_new (int width, int height)
   wp->night_glass = FALSE;
   wp->photo_rotate_s = 300;
   wp->standby_timeout_s = 300;
+  wp->pinned_apps = g_ptr_array_new_with_free_func (g_free);
   wp->listeners = g_array_new (FALSE, FALSE, sizeof (WallpaperListener));
   wp->next_listener_id = 1;
   wp->dirty = TRUE;
@@ -352,6 +354,7 @@ ha_wallpaper_free (HaWallpaper *wp)
   g_clear_pointer (&wp->base_surface, cairo_surface_destroy);
   g_clear_pointer (&wp->glass_surface, cairo_surface_destroy);
   g_clear_pointer (&wp->photo_path, g_free);
+  g_clear_pointer (&wp->pinned_apps, g_ptr_array_unref);
   if (wp->listeners != NULL)
     g_array_free (wp->listeners, TRUE);
   g_free (wp);
@@ -622,6 +625,42 @@ ha_wallpaper_next_photo (HaWallpaper *wp)
   return ha_wallpaper_set_photo_path (wp, g_ptr_array_index (photos, next_idx));
 }
 
+const GPtrArray *
+ha_wallpaper_get_pinned_apps (const HaWallpaper *wp)
+{
+  return wp != NULL ? wp->pinned_apps : NULL;
+}
+
+gboolean
+ha_wallpaper_is_app_pinned (const HaWallpaper *wp, const char *app_id)
+{
+  if (wp == NULL || wp->pinned_apps == NULL || app_id == NULL || *app_id == '\0')
+    return FALSE;
+  for (guint i = 0; i < wp->pinned_apps->len; i++) {
+    if (g_strcmp0 (g_ptr_array_index (wp->pinned_apps, i), app_id) == 0)
+      return TRUE;
+  }
+  return FALSE;
+}
+
+gboolean
+ha_wallpaper_toggle_pinned_app (HaWallpaper *wp, const char *app_id)
+{
+  g_return_val_if_fail (wp != NULL, FALSE);
+  if (app_id == NULL || *app_id == '\0' || wp->pinned_apps == NULL)
+    return FALSE;
+  for (guint i = 0; i < wp->pinned_apps->len; i++) {
+    if (g_strcmp0 (g_ptr_array_index (wp->pinned_apps, i), app_id) == 0) {
+      g_ptr_array_remove_index (wp->pinned_apps, i);
+      notify_listeners (wp);
+      return FALSE;
+    }
+  }
+  g_ptr_array_add (wp->pinned_apps, g_strdup (app_id));
+  notify_listeners (wp);
+  return TRUE;
+}
+
 char *
 ha_wallpaper_default_prefs_path (void)
 {
@@ -660,6 +699,18 @@ ha_wallpaper_load_prefs_from (HaWallpaper *wp, const char *path)
     ha_wallpaper_set_photo_rotate_s (wp, (int) json_object_get_int_member (obj, "photo_rotate_s"));
   if (json_object_has_member (obj, "standby_timeout_s"))
     ha_wallpaper_set_standby_timeout_s (wp, (int) json_object_get_int_member (obj, "standby_timeout_s"));
+
+  if (wp->pinned_apps != NULL) {
+    g_ptr_array_set_size (wp->pinned_apps, 0);
+    if (json_object_has_member (obj, "pinned_apps")) {
+      JsonArray *arr = json_object_get_array_member (obj, "pinned_apps");
+      for (guint i = 0; arr != NULL && i < json_array_get_length (arr); i++) {
+        const char *aid = json_array_get_string_element (arr, i);
+        if (aid != NULL && *aid != '\0' && !ha_wallpaper_is_app_pinned (wp, aid))
+          g_ptr_array_add (wp->pinned_apps, g_strdup (aid));
+      }
+    }
+  }
 
   wp->dirty = TRUE;
   notify_listeners (wp);
@@ -704,6 +755,11 @@ ha_wallpaper_save_prefs_to (const HaWallpaper *wp, const char *path)
   json_builder_add_int_value (b, wp->photo_rotate_s);
   json_builder_set_member_name (b, "standby_timeout_s");
   json_builder_add_int_value (b, wp->standby_timeout_s);
+  json_builder_set_member_name (b, "pinned_apps");
+  json_builder_begin_array (b);
+  for (guint i = 0; wp->pinned_apps != NULL && i < wp->pinned_apps->len; i++)
+    json_builder_add_string_value (b, g_ptr_array_index (wp->pinned_apps, i));
+  json_builder_end_array (b);
   json_builder_end_object (b);
 
   root = json_builder_get_root (b);

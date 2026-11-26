@@ -1,7 +1,7 @@
 project(
   'ha-shell',
   'c',
-  version: '0.3.0',
+  version: '0.4.0',
   default_options: ['c_std=gnu11', 'warning_level=2'],
 )
 
@@ -14,6 +14,22 @@ cairo_dep = dependency('cairo')
 layer_shell_dep = dependency('gtk4-layer-shell-0')
 gtk4_dep = dependency('gtk4', version: '>=4.12')
 adw_dep = dependency('libadwaita-1', version: '>=1.4')
+wayland_client_dep = dependency('wayland-client')
+wayland_scanner = find_program('wayland-scanner')
+
+toplevel_xml = files('protocols/wlr-foreign-toplevel-management-unstable-v1.xml')
+toplevel_client_h = custom_target(
+  'wlr-foreign-toplevel-management-unstable-v1-client-protocol.h',
+  input: toplevel_xml,
+  output: 'wlr-foreign-toplevel-management-unstable-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
+toplevel_protocol_c = custom_target(
+  'wlr-foreign-toplevel-management-unstable-v1-protocol.c',
+  input: toplevel_xml,
+  output: 'wlr-foreign-toplevel-management-unstable-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 
 datadir = get_option('prefix') / get_option('datadir') / 'ha-shell'
 
@@ -54,6 +70,9 @@ shell_sources = [
   'src/settings-view.c',
   'src/sys-status.c',
   'src/power-key.c',
+  'src/toplevel-manager.c',
+  toplevel_client_h,
+  toplevel_protocol_c,
 ]
 
 ha_shell_exe = executable(
@@ -64,6 +83,7 @@ ha_shell_exe = executable(
     layer_shell_dep,
     gtk4_dep,
     adw_dep,
+    wayland_client_dep,
     ha_core_dep,
   ],
   c_args: [
@@ -118,6 +138,14 @@ test_power_key = executable(
   dependencies: [glib_dep],
 )
 test('power-key', test_power_key)
+
+test_toplevel_manager = executable(
+  'test-toplevel-manager',
+  ['tests/test_toplevel_manager.c', 'src/toplevel-manager.c', toplevel_client_h, toplevel_protocol_c],
+  include_directories: include_directories('src'),
+  dependencies: [gtk4_dep, wayland_client_dep],
+)
+test('toplevel-manager', test_toplevel_manager)
 
 py3 = find_program('python3')
 test(
