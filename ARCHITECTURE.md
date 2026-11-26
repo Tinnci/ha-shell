@@ -32,9 +32,9 @@ Compiled as a standalone static library linking only `glib-2.0`, `gio-2.0`, `jso
 
 ### 2. Wayland Shell Layers (`src/`)
 - `shell-app.[ch]`: Owns `AdwApplication`, loads GTK4 CSS + custom `kukui-*-symbolic` icons, coordinates periodic clock ticks, `HaStatusSource`, `HaDbusCompat`, and the three layer surfaces.
-- `layer-topbar.[ch]`: Persistent 44 px top bar (`ANCHOR_TOP | ANCHOR_LEFT | ANCHOR_RIGHT`, `exclusive_zone = 44`). Always visible even over Chromium/Terminal apps.
-- `layer-dashboard.[ch]`: HomeView-Pro8 Bento Glass workspace (`LAYER_BOTTOM`, anchored to all 4 edges, `KEYBOARD_MODE_ON_DEMAND`). Renders Weather & My Home hero cards, adaptive `GtkFlowBox` device grid, and floating bottom Glass Dock.
-- `layer-overlay.[ch]`: On-demand modal overlay (`LAYER_OVERLAY`) hosting:
+- `layer-topbar.[ch]`: Persistent 44 px top bar (`ANCHOR_TOP | ANCHOR_LEFT | ANCHOR_RIGHT`, `gtk_layer_auto_exclusive_zone_enable`). Always visible above normal/maximized Chromium/Terminal/Wayland apps, while shrinking `phoc`'s usable area so windows start cleanly below it.
+- `layer-dashboard.[ch]`: HomeView-Pro8 Bento Glass workspace (`LAYER_BOTTOM`, anchored to all 4 edges, `exclusive_zone = -1` for full-bleed wallpaper behind the top bar, `KEYBOARD_MODE_ON_DEMAND`). Renders Weather & My Home hero cards, adaptive `GtkFlowBox` device grid, and floating bottom Glass Dock.
+- `layer-overlay.[ch]`: On-demand full-screen modal overlay (`LAYER_OVERLAY`, anchored to all 4 edges, `exclusive_zone = -1`) hosting:
   1. **Control Center** (brightness slider wired to `HaDbusCompat`, mic/mute/night-mode/volume/refresh buttons wired to `/dashboard/action`, Screen Sleep action).
   2. **Wyoming Voice Focus** (`GtkDrawingArea` driven at 40 ms by `ha_voice_motion_render` whenever voice state is active).
   3. **App Launcher Drawer** (`GAppInfo` launcher for installed desktop/Wayland apps).

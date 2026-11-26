@@ -52,4 +52,17 @@ glass_h = (ROOT / "src" / "glass-card.h").read_text(encoding="utf-8")
 assert "HA_RADIUS_DOCK      28.0" in glass_h
 assert "ha_cairo_smooth_rounded_rect" in glass_h
 
+# Layer-shell exclusive zone contract:
+# - topbar reserves its height so normal Wayland apps never sit under the status bar
+# - dashboard and overlay ignore exclusive zones to keep full-bleed wallpaper/lockscreen
+topbar_c = (ROOT / "src" / "layer-topbar.c").read_text(encoding="utf-8")
+assert "gtk_layer_auto_exclusive_zone_enable (topbar->window)" in topbar_c
+assert "gtk_layer_set_exclusive_zone (topbar->window, -1)" not in topbar_c
+
+dash_c = (ROOT / "src" / "layer-dashboard.c").read_text(encoding="utf-8")
+assert "gtk_layer_set_exclusive_zone (dash->window, -1)" in dash_c
+
+overlay_c = (ROOT / "src" / "layer-overlay.c").read_text(encoding="utf-8")
+assert "gtk_layer_set_exclusive_zone (overlay->window, -1)" in overlay_c
+
 print("CSS and session contract checks passed")

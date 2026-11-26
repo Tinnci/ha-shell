@@ -101,7 +101,7 @@ ha_layer_topbar_new (GtkApplication     *app,
     gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
     gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
     gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
-    gtk_layer_set_exclusive_zone (topbar->window, -1);
+    gtk_layer_auto_exclusive_zone_enable (topbar->window);
     gtk_layer_set_keyboard_mode (topbar->window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
   }
 

@@ -1170,7 +1170,7 @@ ha_layer_dashboard_new (GtkApplication             *app,
     gtk_layer_set_anchor (dash->window, GTK_LAYER_SHELL_EDGE_BOTTOM, TRUE);
     gtk_layer_set_anchor (dash->window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
     gtk_layer_set_anchor (dash->window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
-    gtk_layer_set_exclusive_zone (dash->window, 0);
+    gtk_layer_set_exclusive_zone (dash->window, -1);
     gtk_layer_set_keyboard_mode (dash->window,
                                  gtk_layer_get_protocol_version () >= 4
                                    ? GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND
