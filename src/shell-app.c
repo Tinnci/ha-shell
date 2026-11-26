@@ -282,6 +282,10 @@ on_app_activate (GApplication *gapp, gpointer user_data)
                                              on_dashboard_summary,
                                              shell);
   shell->overlay = ha_layer_overlay_new (app, shell->windowed, shell->dbus_compat, shell->wallpaper);
+  ha_layer_overlay_update_standby_info (shell->overlay,
+                                        shell->weather_summary,
+                                        shell->room_summary,
+                                        shell->ha_live);
 
   if (shell->windowed) {
     GtkWidget *root_overlay = gtk_overlay_new ();
