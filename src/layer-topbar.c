@@ -1,0 +1,181 @@
+#include "layer-topbar.h"
+
+#include "ha-i18n.h"
+
+#include <gtk4-layer-shell.h>
+
+struct _HaLayerTopbar {
+  GtkWindow *window;
+  GtkLabel *clock_label;
+  GtkLabel *date_label;
+  GtkWidget *ha_dot;
+  GtkLabel *weather_label;
+  GtkLabel *ha_label;
+  GtkWidget *voice_button;
+  GtkLabel *voice_label;
+  HaTopbarActionFunc on_control_center;
+  HaTopbarActionFunc on_voice_clicked;
+  gpointer user_data;
+};
+
+static void
+on_cc_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
+{
+  (void) button;
+  if (topbar->on_control_center != NULL)
+    topbar->on_control_center (topbar->user_data);
+}
+
+static void
+on_voice_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
+{
+  (void) button;
+  if (topbar->on_voice_clicked != NULL)
+    topbar->on_voice_clicked (topbar->user_data);
+}
+
+HaLayerTopbar *
+ha_layer_topbar_new (GtkApplication     *app,
+                     gboolean            windowed,
+                     HaTopbarActionFunc  on_control_center,
+                     HaTopbarActionFunc  on_voice_clicked,
+                     gpointer            user_data)
+{
+  HaLayerTopbar *topbar = g_new0 (HaLayerTopbar, 1);
+  GtkWidget *bar, *left_box, *right_box, *ha_pill, *ha_box, *weather_pill, *cc_btn;
+  gboolean zh = ha_i18n_language_is_zh ();
+
+  topbar->on_control_center = on_control_center;
+  topbar->on_voice_clicked = on_voice_clicked;
+  topbar->user_data = user_data;
+
+  topbar->window = GTK_WINDOW (gtk_application_window_new (app));
+  gtk_window_set_title (topbar->window, "ha-shell-topbar");
+  gtk_window_set_decorated (topbar->window, FALSE);
+  gtk_window_set_default_size (topbar->window, windowed ? 1024 : 0, 44);
+  gtk_widget_add_css_class (GTK_WIDGET (topbar->window), "ha-topbar-window");
+
+  if (!windowed && gtk_layer_is_supported ()) {
+    gtk_layer_init_for_window (topbar->window);
+    gtk_layer_set_namespace (topbar->window, "ha-shell-topbar");
+    gtk_layer_set_layer (topbar->window, GTK_LAYER_SHELL_LAYER_TOP);
+    gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
+    gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
+    gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
+    gtk_layer_set_exclusive_zone (topbar->window, 44);
+    gtk_layer_set_keyboard_mode (topbar->window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
+  }
+
+  bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  gtk_widget_add_css_class (bar, "ha-topbar-bar");
+
+  left_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  gtk_widget_set_hexpand (left_box, TRUE);
+
+  topbar->clock_label = GTK_LABEL (gtk_label_new ("--:--"));
+  gtk_widget_add_css_class (GTK_WIDGET (topbar->clock_label), "ha-topbar-clock");
+  topbar->date_label = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (topbar->date_label), "ha-topbar-date");
+  gtk_box_append (GTK_BOX (left_box), GTK_WIDGET (topbar->clock_label));
+  gtk_box_append (GTK_BOX (left_box), GTK_WIDGET (topbar->date_label));
+
+  right_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_set_valign (right_box, GTK_ALIGN_CENTER);
+
+  weather_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+  gtk_widget_add_css_class (weather_pill, "ha-status-pill");
+  topbar->weather_label = GTK_LABEL (gtk_label_new (zh ? "天气待同步" : "Weather"));
+  gtk_box_append (GTK_BOX (weather_pill), GTK_WIDGET (topbar->weather_label));
+  gtk_box_append (GTK_BOX (right_box), weather_pill);
+
+  ha_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class (ha_pill, "ha-status-pill");
+  ha_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+  topbar->ha_dot = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_size_request (topbar->ha_dot, 8, 8);
+  gtk_widget_set_valign (topbar->ha_dot, GTK_ALIGN_CENTER);
+  gtk_widget_add_css_class (topbar->ha_dot, "ha-status-dot");
+  topbar->ha_label = GTK_LABEL (gtk_label_new (zh ? "HA 等待中" : "HA connecting"));
+  gtk_box_append (GTK_BOX (ha_box), topbar->ha_dot);
+  gtk_box_append (GTK_BOX (ha_box), GTK_WIDGET (topbar->ha_label));
+  gtk_box_append (GTK_BOX (ha_pill), ha_box);
+  gtk_box_append (GTK_BOX (right_box), ha_pill);
+
+  topbar->voice_button = gtk_button_new ();
+  gtk_widget_add_css_class (topbar->voice_button, "ha-pill-button");
+  topbar->voice_label = GTK_LABEL (gtk_label_new (zh ? "语音待命" : "Voice ready"));
+  gtk_button_set_child (GTK_BUTTON (topbar->voice_button), GTK_WIDGET (topbar->voice_label));
+  g_signal_connect (topbar->voice_button, "clicked", G_CALLBACK (on_voice_button_clicked), topbar);
+  gtk_box_append (GTK_BOX (right_box), topbar->voice_button);
+
+  cc_btn = gtk_button_new_with_label (zh ? "控制中心" : "Controls");
+  gtk_widget_add_css_class (cc_btn, "ha-pill-button");
+  g_signal_connect (cc_btn, "clicked", G_CALLBACK (on_cc_button_clicked), topbar);
+  gtk_box_append (GTK_BOX (right_box), cc_btn);
+
+  gtk_box_append (GTK_BOX (bar), left_box);
+  gtk_box_append (GTK_BOX (bar), right_box);
+  gtk_window_set_child (topbar->window, bar);
+
+  if (!windowed)
+    gtk_window_present (topbar->window);
+
+  return topbar;
+}
+
+void
+ha_layer_topbar_free (HaLayerTopbar *topbar)
+{
+  if (topbar == NULL)
+    return;
+  if (topbar->window != NULL)
+    gtk_window_destroy (topbar->window);
+  g_free (topbar);
+}
+
+GtkWindow *
+ha_layer_topbar_get_window (HaLayerTopbar *topbar)
+{
+  g_return_val_if_fail (topbar != NULL, NULL);
+  return topbar->window;
+}
+
+void
+ha_layer_topbar_update_clock (HaLayerTopbar *topbar,
+                              const char    *time_text,
+                              const char    *date_text)
+{
+  g_return_if_fail (topbar != NULL);
+  if (time_text != NULL && g_strcmp0 (gtk_label_get_text (topbar->clock_label), time_text) != 0)
+    gtk_label_set_text (topbar->clock_label, time_text);
+  if (date_text != NULL && g_strcmp0 (gtk_label_get_text (topbar->date_label), date_text) != 0)
+    gtk_label_set_text (topbar->date_label, date_text);
+}
+
+void
+ha_layer_topbar_update_status (HaLayerTopbar *topbar,
+                               gboolean       ha_live,
+                               const char    *weather_text,
+                               const char    *ha_text,
+                               const char    *voice_text,
+                               gboolean       voice_active)
+{
+  g_return_if_fail (topbar != NULL);
+
+  if (ha_live)
+    gtk_widget_add_css_class (topbar->ha_dot, "connected");
+  else
+    gtk_widget_remove_css_class (topbar->ha_dot, "connected");
+
+  if (weather_text != NULL && *weather_text != '\0')
+    gtk_label_set_text (topbar->weather_label, weather_text);
+  if (ha_text != NULL && *ha_text != '\0')
+    gtk_label_set_text (topbar->ha_label, ha_text);
+  if (voice_text != NULL && *voice_text != '\0')
+    gtk_label_set_text (topbar->voice_label, voice_text);
+
+  if (voice_active)
+    gtk_widget_add_css_class (topbar->voice_button, "active");
+  else
+    gtk_widget_remove_css_class (topbar->voice_button, "active");
+}

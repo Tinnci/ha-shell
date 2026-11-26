@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=HA Shell
+Comment=Home Assistant GTK4 Layer-Shell Tablet Environment
+Exec=ha-shell-session
+Type=Application
+DesktopNames=HA-Shell;WLROOTS;

@@ -1,0 +1,97 @@
+project(
+  'ha-shell',
+  'c',
+  version: '0.1.0',
+  default_options: ['c_std=gnu11', 'warning_level=2'],
+)
+
+cc = meson.get_compiler('c')
+math_dep = cc.find_library('m', required: false)
+glib_dep = dependency('glib-2.0')
+gio_dep = dependency('gio-2.0')
+json_glib_dep = dependency('json-glib-1.0')
+cairo_dep = dependency('cairo')
+layer_shell_dep = dependency('gtk4-layer-shell-0')
+gtk4_dep = dependency('gtk4', version: '>=4.12')
+adw_dep = dependency('libadwaita-1', version: '>=1.4')
+
+datadir = get_option('prefix') / get_option('datadir') / 'ha-shell'
+
+core_sources = [
+  'core/ha-agent-client.c',
+  'core/ha-dashboard-model.c',
+  'core/ha-i18n.c',
+  'core/ha-lockscreen-clock.c',
+  'core/ha-status-model.c',
+  'core/ha-status-source.c',
+  'core/ha-ticker-model.c',
+  'core/ha-voice-activity.c',
+  'core/ha-voice-motion.c',
+]
+
+ha_core_lib = static_library(
+  'ha-core',
+  core_sources,
+  include_directories: include_directories('core'),
+  dependencies: [glib_dep, gio_dep, json_glib_dep, cairo_dep, math_dep],
+)
+
+ha_core_dep = declare_dependency(
+  link_with: ha_core_lib,
+  include_directories: include_directories('core'),
+  dependencies: [glib_dep, gio_dep, json_glib_dep, cairo_dep, math_dep],
+)
+
+shell_sources = [
+  'src/main.c',
+  'src/shell-app.c',
+  'src/layer-topbar.c',
+  'src/layer-dashboard.c',
+  'src/layer-overlay.c',
+  'src/dbus-compat.c',
+]
+
+ha_shell_exe = executable(
+  'ha-shell',
+  shell_sources,
+  include_directories: include_directories('src', 'core'),
+  dependencies: [
+    layer_shell_dep,
+    gtk4_dep,
+    adw_dep,
+    ha_core_dep,
+  ],
+  c_args: [
+    '-DHA_SHELL_VERSION="' + meson.project_version() + '"',
+    '-DHA_SHELL_DATADIR="' + datadir + '"',
+  ],
+  install: true,
+)
+
+install_data('data/ha-shell.css', install_dir: datadir)
+install_subdir('data/icons', install_dir: datadir)
+install_data('session/ha-shell-session', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
+install_data('session/ha-shell.desktop', install_dir: get_option('datadir') / 'wayland-sessions')
+install_data('session/phoc.ini', install_dir: datadir)
+
+test_ha_core = executable(
+  'test-ha-core',
+  'tests/test_ha_core.c',
+  dependencies: [ha_core_dep],
+)
+test('ha-core', test_ha_core)
+
+test_dbus_compat = executable(
+  'test-dbus-compat',
+  ['tests/test_dbus_compat.c', 'src/dbus-compat.c'],
+  include_directories: include_directories('src'),
+  dependencies: [glib_dep, gio_dep],
+)
+test('dbus-compat', test_dbus_compat)
+
+py3 = find_program('python3')
+test(
+  'css-and-session-contract',
+  py3,
+  args: [meson.project_source_root() / 'tests' / 'test_css_contract.py', meson.project_source_root()],
+)
