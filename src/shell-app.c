@@ -9,6 +9,7 @@
 #include "layer-dashboard.h"
 #include "layer-overlay.h"
 #include "layer-topbar.h"
+#include "wallpaper.h"
 
 #ifndef HA_SHELL_DATADIR
 #define HA_SHELL_DATADIR "/usr/share/ha-shell"
@@ -17,6 +18,7 @@
 struct _HaShellApp {
   AdwApplication *app;
   GtkWindow *windowed_host;
+  HaWallpaper *wallpaper;
   HaDbusCompat *dbus_compat;
   HaStatusSource *status_source;
   HaLayerTopbar *topbar;
@@ -27,6 +29,7 @@ struct _HaShellApp {
   gboolean ha_live;
   char *weather_summary;
   char *ha_summary;
+  char *room_summary;
 };
 
 static void
@@ -79,9 +82,12 @@ update_clock_tick (gpointer user_data)
   g_autofree char *time_text = NULL;
   g_autofree char *date_text = NULL;
 
-  if (shell->topbar != NULL && now != NULL) {
+  if (now != NULL) {
     ha_lockscreen_clock_format (now, &time_text, &date_text);
-    ha_layer_topbar_update_clock (shell->topbar, time_text, date_text);
+    if (shell->topbar != NULL)
+      ha_layer_topbar_update_clock (shell->topbar, time_text, date_text);
+    if (shell->overlay != NULL)
+      ha_layer_overlay_update_clock (shell->overlay, time_text, date_text);
   }
   return G_SOURCE_CONTINUE;
 }
@@ -107,7 +113,7 @@ on_open_apps (gpointer user_data)
 }
 
 static void
-on_voice_clicked (gpointer user_data)
+on_open_voice (gpointer user_data)
 {
   HaShellApp *shell = user_data;
   if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_VOICE)
@@ -117,9 +123,47 @@ on_voice_clicked (gpointer user_data)
 }
 
 static void
+on_open_settings (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_SETTINGS)
+    ha_layer_overlay_hide (shell->overlay);
+  else
+    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_SETTINGS);
+}
+
+static void
+on_open_wallpaper (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  ha_layer_overlay_show_settings_page (shell->overlay, "wallpaper");
+}
+
+static void
+on_open_standby (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  ha_dbus_compat_set_screensaver_active (shell->dbus_compat, TRUE);
+}
+
+static void
+on_screensaver_changed (gboolean active, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell->overlay == NULL)
+    return;
+  if (active) {
+    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_STANDBY);
+  } else if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_STANDBY) {
+    ha_layer_overlay_hide (shell->overlay);
+  }
+}
+
+static void
 on_dashboard_summary (gboolean    ha_live,
                       const char *weather_summary,
                       const char *ha_summary,
+                      const char *room_summary,
                       gpointer    user_data)
 {
   HaShellApp *shell = user_data;
@@ -128,9 +172,13 @@ on_dashboard_summary (gboolean    ha_live,
   shell->weather_summary = g_strdup (weather_summary);
   g_free (shell->ha_summary);
   shell->ha_summary = g_strdup (ha_summary);
+  g_free (shell->room_summary);
+  shell->room_summary = g_strdup (room_summary);
 
   if (shell->topbar != NULL)
     ha_layer_topbar_update_status (shell->topbar, ha_live, weather_summary, ha_summary, NULL, FALSE);
+  if (shell->overlay != NULL)
+    ha_layer_overlay_update_standby_info (shell->overlay, weather_summary, room_summary, ha_live);
 }
 
 static void
@@ -176,7 +224,11 @@ on_status_changed (gpointer user_data)
                                    model->voice_event_active);
   }
 
+  if (shell->dashboard != NULL)
+    ha_layer_dashboard_update_diagnostics (shell->dashboard, model);
+
   if (shell->overlay != NULL) {
+    ha_layer_overlay_update_status (shell->overlay, model);
     ha_layer_overlay_update_voice (shell->overlay,
                                    profile,
                                    model->voice_event.summary != NULL ? model->voice_event.summary : model->voice.summary,
@@ -209,32 +261,44 @@ on_app_activate (GApplication *gapp, gpointer user_data)
 
   load_theme_and_icons ();
 
+  shell->wallpaper = ha_wallpaper_new (1280, 800);
+  ha_wallpaper_load_prefs (shell->wallpaper);
+
   shell->dbus_compat = ha_dbus_compat_new ();
   ha_dbus_compat_set_brightness_callback (shell->dbus_compat, on_brightness_changed, shell);
+  ha_dbus_compat_set_screensaver_callback (shell->dbus_compat, on_screensaver_changed, shell);
   ha_dbus_compat_start (shell->dbus_compat);
 
-  shell->topbar = ha_layer_topbar_new (app, shell->windowed, on_open_controls, on_voice_clicked, shell);
-  shell->dashboard = ha_layer_dashboard_new (app, shell->windowed, on_open_controls, on_open_apps, on_dashboard_summary, shell);
-  shell->overlay = ha_layer_overlay_new (app, shell->windowed, shell->dbus_compat);
+  shell->topbar = ha_layer_topbar_new (app, shell->windowed, on_open_controls, on_open_voice, on_open_settings, shell);
+  shell->dashboard = ha_layer_dashboard_new (app,
+                                             shell->windowed,
+                                             shell->wallpaper,
+                                             on_open_controls,
+                                             on_open_apps,
+                                             on_open_voice,
+                                             on_open_settings,
+                                             on_open_standby,
+                                             on_open_wallpaper,
+                                             on_dashboard_summary,
+                                             shell);
+  shell->overlay = ha_layer_overlay_new (app, shell->windowed, shell->dbus_compat, shell->wallpaper);
 
   if (shell->windowed) {
     GtkWidget *root_overlay = gtk_overlay_new ();
-    GtkWidget *vbox = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *bar = gtk_window_get_child (ha_layer_topbar_get_window (shell->topbar));
+    GtkWidget *dash_root = ha_layer_dashboard_get_root_widget (shell->dashboard);
 
     g_object_ref (bar);
     gtk_window_set_child (ha_layer_topbar_get_window (shell->topbar), NULL);
-    gtk_box_append (GTK_BOX (vbox), bar);
+    gtk_widget_set_valign (bar, GTK_ALIGN_START);
+
+    gtk_overlay_set_child (GTK_OVERLAY (root_overlay), dash_root);
+    gtk_overlay_add_overlay (GTK_OVERLAY (root_overlay), bar);
     g_object_unref (bar);
-
-    gtk_widget_set_vexpand (ha_layer_dashboard_get_root_widget (shell->dashboard), TRUE);
-    gtk_box_append (GTK_BOX (vbox), ha_layer_dashboard_get_root_widget (shell->dashboard));
-
-    gtk_overlay_set_child (GTK_OVERLAY (root_overlay), vbox);
     gtk_overlay_add_overlay (GTK_OVERLAY (root_overlay), ha_layer_overlay_get_sheet_widget (shell->overlay));
 
     shell->windowed_host = GTK_WINDOW (gtk_application_window_new (app));
-    gtk_window_set_title (shell->windowed_host, "HA Shell Preview");
+    gtk_window_set_title (shell->windowed_host, "HA Shell 0.2 Preview");
     gtk_window_set_default_size (shell->windowed_host, 1280, 800);
     gtk_widget_add_css_class (GTK_WIDGET (shell->windowed_host), "ha-shell-root");
     gtk_window_set_child (shell->windowed_host, root_overlay);
@@ -277,10 +341,12 @@ ha_shell_app_free (HaShellApp *shell)
   g_clear_pointer (&shell->dashboard, ha_layer_dashboard_free);
   g_clear_pointer (&shell->topbar, ha_layer_topbar_free);
   g_clear_pointer (&shell->dbus_compat, ha_dbus_compat_free);
+  g_clear_pointer (&shell->wallpaper, ha_wallpaper_free);
   if (shell->windowed_host != NULL)
     gtk_window_destroy (shell->windowed_host);
   g_clear_object (&shell->app);
   g_free (shell->weather_summary);
   g_free (shell->ha_summary);
+  g_free (shell->room_summary);
   g_free (shell);
 }

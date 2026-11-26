@@ -15,6 +15,7 @@ struct _HaLayerTopbar {
   GtkLabel *voice_label;
   HaTopbarActionFunc on_control_center;
   HaTopbarActionFunc on_voice_clicked;
+  HaTopbarActionFunc on_settings_clicked;
   gpointer user_data;
 };
 
@@ -34,25 +35,35 @@ on_voice_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
     topbar->on_voice_clicked (topbar->user_data);
 }
 
+static void
+on_settings_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
+{
+  (void) button;
+  if (topbar->on_settings_clicked != NULL)
+    topbar->on_settings_clicked (topbar->user_data);
+}
+
 HaLayerTopbar *
 ha_layer_topbar_new (GtkApplication     *app,
                      gboolean            windowed,
                      HaTopbarActionFunc  on_control_center,
                      HaTopbarActionFunc  on_voice_clicked,
+                     HaTopbarActionFunc  on_settings_clicked,
                      gpointer            user_data)
 {
   HaLayerTopbar *topbar = g_new0 (HaLayerTopbar, 1);
-  GtkWidget *bar, *left_box, *right_box, *ha_pill, *ha_box, *weather_pill, *cc_btn;
+  GtkWidget *bar, *left_box, *right_box, *ha_pill, *ha_box, *weather_pill, *cc_btn, *set_btn;
   gboolean zh = ha_i18n_language_is_zh ();
 
   topbar->on_control_center = on_control_center;
   topbar->on_voice_clicked = on_voice_clicked;
+  topbar->on_settings_clicked = on_settings_clicked;
   topbar->user_data = user_data;
 
   topbar->window = GTK_WINDOW (gtk_application_window_new (app));
   gtk_window_set_title (topbar->window, "ha-shell-topbar");
   gtk_window_set_decorated (topbar->window, FALSE);
-  gtk_window_set_default_size (topbar->window, windowed ? 1024 : 0, 44);
+  gtk_window_set_default_size (topbar->window, windowed ? 1024 : 0, 40);
   gtk_widget_add_css_class (GTK_WIDGET (topbar->window), "ha-topbar-window");
 
   if (!windowed && gtk_layer_is_supported ()) {
@@ -62,7 +73,7 @@ ha_layer_topbar_new (GtkApplication     *app,
     gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
     gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
     gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
-    gtk_layer_set_exclusive_zone (topbar->window, 44);
+    gtk_layer_set_exclusive_zone (topbar->window, -1);
     gtk_layer_set_keyboard_mode (topbar->window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
   }
 
@@ -112,6 +123,12 @@ ha_layer_topbar_new (GtkApplication     *app,
   gtk_widget_add_css_class (cc_btn, "ha-pill-button");
   g_signal_connect (cc_btn, "clicked", G_CALLBACK (on_cc_button_clicked), topbar);
   gtk_box_append (GTK_BOX (right_box), cc_btn);
+
+  set_btn = gtk_button_new_from_icon_name ("emblem-system-symbolic");
+  gtk_widget_add_css_class (set_btn, "ha-pill-button");
+  gtk_widget_set_tooltip_text (set_btn, zh ? "设置" : "Settings");
+  g_signal_connect (set_btn, "clicked", G_CALLBACK (on_settings_button_clicked), topbar);
+  gtk_box_append (GTK_BOX (right_box), set_btn);
 
   gtk_box_append (GTK_BOX (bar), left_box);
   gtk_box_append (GTK_BOX (bar), right_box);

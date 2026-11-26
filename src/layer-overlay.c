@@ -2,24 +2,42 @@
 
 #include "ha-agent-client.h"
 #include "ha-i18n.h"
+#include "settings-view.h"
 
 #include <gtk4-layer-shell.h>
 
 struct _HaLayerOverlay {
   GtkWindow *window;
   GtkWidget *backdrop;
-  GtkStack *stack;
+  GtkWidget *sheet_box;
+  GtkStack *mode_stack;
+  GtkStack *sheet_stack;
+
   GtkScale *brightness_scale;
   GtkLabel *brightness_value;
   GtkDrawingArea *voice_canvas;
   GtkLabel *voice_summary;
   GtkLabel *voice_detail;
   GtkFlowBox *apps_grid;
+
+  /* Standby Clock Face */
+  GtkWidget *standby_bg;
+  GtkWidget *standby_layout;
+  GtkLabel *standby_clock;
+  GtkLabel *standby_date;
+  GtkLabel *standby_weather;
+  GtkLabel *standby_room;
+  GtkWidget *standby_dot;
+  GtkLabel *standby_hint;
+
+  HaSettingsView *settings_view;
   HaDbusCompat *dbus_compat;
+  HaWallpaper *wallpaper;
   GCancellable *cancellable;
   HaOverlayMode mode;
   HaVoiceMotionProfile voice_profile;
   guint voice_redraw_id;
+  guint wp_listener_id;
   gboolean updating_slider;
   gboolean windowed;
 };
@@ -63,6 +81,92 @@ sync_voice_timer (HaLayerOverlay *overlay)
 }
 
 static void
+on_standby_bg_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer user_data)
+{
+  HaLayerOverlay *overlay = user_data;
+  cairo_surface_t *surf;
+  HaStandbyStyle style = HA_STANDBY_STYLE_MINIMAL;
+  (void) area;
+
+  if (w < 4 || h < 4)
+    return;
+
+  if (overlay->wallpaper != NULL) {
+    style = ha_wallpaper_get_standby_style (overlay->wallpaper);
+    surf = style == HA_STANDBY_STYLE_PHOTO_FRAME
+      ? ha_wallpaper_get_base_surface (overlay->wallpaper)
+      : ha_wallpaper_get_glass_surface (overlay->wallpaper);
+    if (surf != NULL) {
+      int sw = cairo_image_surface_get_width (surf);
+      int sh = cairo_image_surface_get_height (surf);
+      cairo_save (cr);
+      cairo_scale (cr, (double) w / (double) sw, (double) h / (double) sh);
+      cairo_set_source_surface (cr, surf, 0, 0);
+      cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
+      cairo_paint (cr);
+      cairo_restore (cr);
+    }
+  }
+
+  cairo_set_source_rgba (cr, 0.02, 0.04, 0.08, style == HA_STANDBY_STYLE_PHOTO_FRAME ? 0.34 : 0.68);
+  cairo_paint (cr);
+}
+
+static void
+apply_standby_style_classes (HaLayerOverlay *overlay)
+{
+  HaStandbyStyle st = overlay->wallpaper != NULL
+    ? ha_wallpaper_get_standby_style (overlay->wallpaper)
+    : HA_STANDBY_STYLE_MINIMAL;
+
+  gtk_widget_remove_css_class (overlay->standby_layout, "standby-minimal");
+  gtk_widget_remove_css_class (overlay->standby_layout, "standby-editorial");
+  gtk_widget_remove_css_class (overlay->standby_layout, "standby-photo-frame");
+
+  if (st == HA_STANDBY_STYLE_EDITORIAL) {
+    gtk_widget_add_css_class (overlay->standby_layout, "standby-editorial");
+    gtk_widget_set_halign (overlay->standby_layout, GTK_ALIGN_START);
+    gtk_widget_set_valign (overlay->standby_layout, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_start (overlay->standby_layout, 72);
+  } else if (st == HA_STANDBY_STYLE_PHOTO_FRAME) {
+    gtk_widget_add_css_class (overlay->standby_layout, "standby-photo-frame");
+    gtk_widget_set_halign (overlay->standby_layout, GTK_ALIGN_START);
+    gtk_widget_set_valign (overlay->standby_layout, GTK_ALIGN_END);
+    gtk_widget_set_margin_start (overlay->standby_layout, 56);
+    gtk_widget_set_margin_bottom (overlay->standby_layout, 48);
+  } else {
+    gtk_widget_add_css_class (overlay->standby_layout, "standby-minimal");
+    gtk_widget_set_halign (overlay->standby_layout, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign (overlay->standby_layout, GTK_ALIGN_CENTER);
+    gtk_widget_set_margin_start (overlay->standby_layout, 0);
+    gtk_widget_set_margin_bottom (overlay->standby_layout, 0);
+  }
+}
+
+static void
+on_wp_changed (HaWallpaper *wp, gpointer user_data)
+{
+  HaLayerOverlay *overlay = user_data;
+  (void) wp;
+  apply_standby_style_classes (overlay);
+  if (GTK_IS_WIDGET (overlay->standby_bg))
+    gtk_widget_queue_draw (overlay->standby_bg);
+}
+
+static void
+on_standby_tap_wake (GtkGestureClick *gesture, int n_press, double x, double y, gpointer user_data)
+{
+  HaLayerOverlay *overlay = user_data;
+  (void) gesture;
+  (void) n_press;
+  (void) x;
+  (void) y;
+  if (overlay->dbus_compat != NULL)
+    ha_dbus_compat_set_screensaver_active (overlay->dbus_compat, FALSE);
+  ha_layer_overlay_hide (overlay);
+}
+
+static void
 on_close_clicked (GtkButton *button, HaLayerOverlay *overlay)
 {
   (void) button;
@@ -100,7 +204,7 @@ on_sleep_clicked (GtkButton *button, HaLayerOverlay *overlay)
                                    overlay->cancellable,
                                    on_agent_done,
                                    NULL);
-  ha_layer_overlay_hide (overlay);
+  ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_STANDBY);
 }
 
 static void
@@ -185,6 +289,20 @@ make_cc_action_btn (const char     *label,
   return btn;
 }
 
+static void
+on_cc_standby_clicked (GtkButton *btn, HaLayerOverlay *overlay)
+{
+  (void) btn;
+  ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_STANDBY);
+}
+
+static void
+on_cc_settings_clicked (GtkButton *btn, HaLayerOverlay *overlay)
+{
+  (void) btn;
+  ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_SETTINGS);
+}
+
 static GtkWidget *
 build_controls_page (HaLayerOverlay *overlay)
 {
@@ -196,7 +314,8 @@ build_controls_page (HaLayerOverlay *overlay)
   GtkWidget *bright_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   GtkWidget *row1 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   GtkWidget *row2 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-  GtkWidget *sleep_btn;
+  GtkWidget *row3 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkWidget *standby_btn, *sleep_btn, *set_btn;
 
   gtk_widget_add_css_class (title, "ha-overlay-title");
   gtk_widget_set_hexpand (title, TRUE);
@@ -225,15 +344,25 @@ build_controls_page (HaLayerOverlay *overlay)
   gtk_box_append (GTK_BOX (row2), make_cc_action_btn (zh ? "减小音量" : "Volume -", "/voice/audio/volume/down", overlay));
   gtk_box_append (GTK_BOX (row2), make_cc_action_btn (zh ? "增大音量" : "Volume +", "/voice/audio/volume/up", overlay));
 
+  gtk_box_set_homogeneous (GTK_BOX (row3), TRUE);
+  standby_btn = gtk_button_new_with_label (zh ? "待机表盘" : "Standby Clock");
   sleep_btn = gtk_button_new_with_label (zh ? "息屏待机" : "Sleep Display");
+  set_btn = gtk_button_new_with_label (zh ? "完整设置…" : "Settings…");
+  gtk_widget_add_css_class (standby_btn, "ha-pill-button");
   gtk_widget_add_css_class (sleep_btn, "ha-pill-button");
+  gtk_widget_add_css_class (set_btn, "ha-pill-button");
+  g_signal_connect (standby_btn, "clicked", G_CALLBACK (on_cc_standby_clicked), overlay);
   g_signal_connect (sleep_btn, "clicked", G_CALLBACK (on_sleep_clicked), overlay);
+  g_signal_connect (set_btn, "clicked", G_CALLBACK (on_cc_settings_clicked), overlay);
+  gtk_box_append (GTK_BOX (row3), standby_btn);
+  gtk_box_append (GTK_BOX (row3), sleep_btn);
+  gtk_box_append (GTK_BOX (row3), set_btn);
 
   gtk_box_append (GTK_BOX (box), hdr);
   gtk_box_append (GTK_BOX (box), bright_row);
   gtk_box_append (GTK_BOX (box), row1);
   gtk_box_append (GTK_BOX (box), row2);
-  gtk_box_append (GTK_BOX (box), sleep_btn);
+  gtk_box_append (GTK_BOX (box), row3);
   return box;
 }
 
@@ -303,15 +432,87 @@ build_apps_page (HaLayerOverlay *overlay)
   return box;
 }
 
+static GtkWidget *
+build_standby_mode (HaLayerOverlay *overlay)
+{
+  gboolean zh = ha_i18n_language_is_zh ();
+  GtkWidget *root = gtk_overlay_new ();
+  GtkWidget *info_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkGesture *tap = gtk_gesture_click_new ();
+
+  overlay->standby_bg = gtk_drawing_area_new ();
+  gtk_widget_set_hexpand (overlay->standby_bg, TRUE);
+  gtk_widget_set_vexpand (overlay->standby_bg, TRUE);
+  gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (overlay->standby_bg), on_standby_bg_draw, overlay, NULL);
+
+  overlay->standby_layout = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
+  overlay->standby_clock = GTK_LABEL (gtk_label_new ("--:--"));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->standby_clock), "hv-standby-clock");
+  overlay->standby_date = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->standby_date), "hv-standby-date");
+
+  gtk_widget_add_css_class (info_pill, "ha-status-pill");
+  overlay->standby_dot = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_set_size_request (overlay->standby_dot, 8, 8);
+  gtk_widget_set_valign (overlay->standby_dot, GTK_ALIGN_CENTER);
+  gtk_widget_add_css_class (overlay->standby_dot, "ha-status-dot");
+  overlay->standby_weather = GTK_LABEL (gtk_label_new (""));
+  overlay->standby_room = GTK_LABEL (gtk_label_new (""));
+  gtk_box_append (GTK_BOX (info_pill), overlay->standby_dot);
+  gtk_box_append (GTK_BOX (info_pill), GTK_WIDGET (overlay->standby_weather));
+  gtk_box_append (GTK_BOX (info_pill), GTK_WIDGET (overlay->standby_room));
+
+  overlay->standby_hint = GTK_LABEL (gtk_label_new (zh ? "轻触屏幕唤醒桌面" : "Tap anywhere to wake"));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->standby_hint), "bento-card-caption");
+
+  gtk_box_append (GTK_BOX (overlay->standby_layout), GTK_WIDGET (overlay->standby_clock));
+  gtk_box_append (GTK_BOX (overlay->standby_layout), GTK_WIDGET (overlay->standby_date));
+  gtk_box_append (GTK_BOX (overlay->standby_layout), info_pill);
+  gtk_box_append (GTK_BOX (overlay->standby_layout), GTK_WIDGET (overlay->standby_hint));
+  apply_standby_style_classes (overlay);
+
+  gtk_overlay_set_child (GTK_OVERLAY (root), overlay->standby_bg);
+  gtk_overlay_add_overlay (GTK_OVERLAY (root), overlay->standby_layout);
+  g_signal_connect (tap, "released", G_CALLBACK (on_standby_tap_wake), overlay);
+  gtk_widget_add_controller (root, GTK_EVENT_CONTROLLER (tap));
+  return root;
+}
+
+static void
+on_settings_close (gpointer user_data)
+{
+  ha_layer_overlay_hide (user_data);
+}
+
+static void
+on_settings_standby (gpointer user_data)
+{
+  ha_layer_overlay_show_mode (user_data, HA_OVERLAY_MODE_STANDBY);
+}
+
+static void
+on_settings_voice (gpointer user_data)
+{
+  ha_layer_overlay_show_mode (user_data, HA_OVERLAY_MODE_VOICE);
+}
+
+static void
+on_settings_apps (gpointer user_data)
+{
+  ha_layer_overlay_show_mode (user_data, HA_OVERLAY_MODE_APPS);
+}
+
 HaLayerOverlay *
 ha_layer_overlay_new (GtkApplication *app,
                       gboolean        windowed,
-                      HaDbusCompat   *dbus_compat)
+                      HaDbusCompat   *dbus_compat,
+                      HaWallpaper    *wallpaper)
 {
   HaLayerOverlay *overlay = g_new0 (HaLayerOverlay, 1);
-  GtkWidget *center_box, *sheet;
+  GtkWidget *center_box;
 
   overlay->dbus_compat = dbus_compat;
+  overlay->wallpaper = wallpaper;
   overlay->windowed = windowed;
   overlay->cancellable = g_cancellable_new ();
   overlay->voice_profile = HA_VOICE_MOTION_IDLE;
@@ -339,23 +540,41 @@ ha_layer_overlay_new (GtkApplication *app,
   gtk_widget_add_css_class (overlay->backdrop, "ha-overlay-backdrop");
   gtk_widget_set_visible (overlay->backdrop, FALSE);
 
+  overlay->mode_stack = GTK_STACK (gtk_stack_new ());
+  gtk_widget_set_hexpand (GTK_WIDGET (overlay->mode_stack), TRUE);
+  gtk_widget_set_vexpand (GTK_WIDGET (overlay->mode_stack), TRUE);
+
   center_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_halign (center_box, GTK_ALIGN_CENTER);
   gtk_widget_set_valign (center_box, GTK_ALIGN_CENTER);
   gtk_widget_set_vexpand (center_box, TRUE);
 
-  sheet = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
-  gtk_widget_add_css_class (sheet, "ha-overlay-sheet");
-  gtk_widget_set_size_request (sheet, 520, -1);
+  overlay->sheet_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_add_css_class (overlay->sheet_box, "ha-overlay-sheet");
+  gtk_widget_set_size_request (overlay->sheet_box, 520, -1);
 
-  overlay->stack = GTK_STACK (gtk_stack_new ());
-  gtk_stack_add_named (overlay->stack, build_controls_page (overlay), "controls");
-  gtk_stack_add_named (overlay->stack, build_voice_page (overlay), "voice");
-  gtk_stack_add_named (overlay->stack, build_apps_page (overlay), "apps");
+  overlay->sheet_stack = GTK_STACK (gtk_stack_new ());
+  gtk_stack_add_named (overlay->sheet_stack, build_controls_page (overlay), "controls");
+  gtk_stack_add_named (overlay->sheet_stack, build_voice_page (overlay), "voice");
+  gtk_stack_add_named (overlay->sheet_stack, build_apps_page (overlay), "apps");
 
-  gtk_box_append (GTK_BOX (sheet), GTK_WIDGET (overlay->stack));
-  gtk_box_append (GTK_BOX (center_box), sheet);
-  gtk_box_append (GTK_BOX (overlay->backdrop), center_box);
+  overlay->settings_view = ha_settings_view_new (wallpaper, dbus_compat,
+                                                 on_settings_close,
+                                                 on_settings_standby,
+                                                 on_settings_voice,
+                                                 on_settings_apps,
+                                                 overlay);
+  gtk_stack_add_named (overlay->sheet_stack, ha_settings_view_get_widget (overlay->settings_view), "settings");
+
+  gtk_box_append (GTK_BOX (overlay->sheet_box), GTK_WIDGET (overlay->sheet_stack));
+  gtk_box_append (GTK_BOX (center_box), overlay->sheet_box);
+
+  gtk_stack_add_named (overlay->mode_stack, center_box, "sheet");
+  gtk_stack_add_named (overlay->mode_stack, build_standby_mode (overlay), "standby");
+  gtk_box_append (GTK_BOX (overlay->backdrop), GTK_WIDGET (overlay->mode_stack));
+
+  if (overlay->wallpaper != NULL)
+    overlay->wp_listener_id = ha_wallpaper_add_listener (overlay->wallpaper, on_wp_changed, overlay);
 
   if (!windowed) {
     gtk_window_set_child (overlay->window, overlay->backdrop);
@@ -372,10 +591,13 @@ ha_layer_overlay_free (HaLayerOverlay *overlay)
   if (overlay == NULL)
     return;
 
+  if (overlay->wallpaper != NULL && overlay->wp_listener_id != 0)
+    ha_wallpaper_remove_listener (overlay->wallpaper, overlay->wp_listener_id);
   g_clear_handle_id (&overlay->voice_redraw_id, g_source_remove);
   if (overlay->cancellable != NULL)
     g_cancellable_cancel (overlay->cancellable);
   g_clear_object (&overlay->cancellable);
+  g_clear_pointer (&overlay->settings_view, ha_settings_view_free);
   if (overlay->window != NULL)
     gtk_window_destroy (overlay->window);
   g_free (overlay);
@@ -392,15 +614,28 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
   }
 
   overlay->mode = mode;
-  if (mode == HA_OVERLAY_MODE_CONTROLS) {
-    ha_layer_overlay_sync_brightness (overlay,
-                                      overlay->dbus_compat != NULL ? ha_dbus_compat_get_brightness (overlay->dbus_compat) : 75);
-    gtk_stack_set_visible_child_name (overlay->stack, "controls");
-  } else if (mode == HA_OVERLAY_MODE_VOICE) {
-    gtk_stack_set_visible_child_name (overlay->stack, "voice");
-  } else if (mode == HA_OVERLAY_MODE_APPS) {
-    populate_apps_grid (overlay);
-    gtk_stack_set_visible_child_name (overlay->stack, "apps");
+  if (mode == HA_OVERLAY_MODE_STANDBY) {
+    apply_standby_style_classes (overlay);
+    gtk_stack_set_visible_child_name (overlay->mode_stack, "standby");
+    gtk_widget_queue_draw (overlay->standby_bg);
+  } else {
+    gtk_stack_set_visible_child_name (overlay->mode_stack, "sheet");
+    if (mode == HA_OVERLAY_MODE_SETTINGS) {
+      gtk_widget_set_size_request (overlay->sheet_box, 920, 580);
+      gtk_stack_set_visible_child_name (overlay->sheet_stack, "settings");
+    } else {
+      gtk_widget_set_size_request (overlay->sheet_box, 540, -1);
+      if (mode == HA_OVERLAY_MODE_CONTROLS) {
+        ha_layer_overlay_sync_brightness (overlay,
+                                          overlay->dbus_compat != NULL ? ha_dbus_compat_get_brightness (overlay->dbus_compat) : 75);
+        gtk_stack_set_visible_child_name (overlay->sheet_stack, "controls");
+      } else if (mode == HA_OVERLAY_MODE_VOICE) {
+        gtk_stack_set_visible_child_name (overlay->sheet_stack, "voice");
+      } else if (mode == HA_OVERLAY_MODE_APPS) {
+        populate_apps_grid (overlay);
+        gtk_stack_set_visible_child_name (overlay->sheet_stack, "apps");
+      }
+    }
   }
 
   if (overlay->windowed)
@@ -409,6 +644,14 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
     gtk_window_present (overlay->window);
 
   sync_voice_timer (overlay);
+}
+
+void
+ha_layer_overlay_show_settings_page (HaLayerOverlay *overlay, const char *page_name)
+{
+  g_return_if_fail (overlay != NULL);
+  ha_settings_view_select_page (overlay->settings_view, page_name);
+  ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_SETTINGS);
 }
 
 void
@@ -424,11 +667,39 @@ ha_layer_overlay_hide (HaLayerOverlay *overlay)
     gtk_widget_set_visible (GTK_WIDGET (overlay->window), FALSE);
 }
 
-HaOverlayMode
-ha_layer_overlay_get_mode (const HaLayerOverlay *overlay)
+HaOverlayMode ha_layer_overlay_get_mode (const HaLayerOverlay *overlay) { return overlay != NULL ? overlay->mode : HA_OVERLAY_MODE_NONE; }
+
+void
+ha_layer_overlay_update_clock (HaLayerOverlay *overlay,
+                               const char     *time_text,
+                               const char     *date_text)
 {
-  g_return_val_if_fail (overlay != NULL, HA_OVERLAY_MODE_NONE);
-  return overlay->mode;
+  if (overlay == NULL)
+    return;
+  if (time_text != NULL && overlay->standby_clock != NULL)
+    gtk_label_set_text (overlay->standby_clock, time_text);
+  if (date_text != NULL && overlay->standby_date != NULL)
+    gtk_label_set_text (overlay->standby_date, date_text);
+}
+
+void
+ha_layer_overlay_update_standby_info (HaLayerOverlay *overlay,
+                                      const char     *weather_summary,
+                                      const char     *room_summary,
+                                      gboolean        ha_live)
+{
+  if (overlay == NULL)
+    return;
+  if (weather_summary != NULL && overlay->standby_weather != NULL)
+    gtk_label_set_text (overlay->standby_weather, weather_summary);
+  if (room_summary != NULL && overlay->standby_room != NULL)
+    gtk_label_set_text (overlay->standby_room, room_summary);
+  if (overlay->standby_dot != NULL) {
+    if (ha_live)
+      gtk_widget_add_css_class (overlay->standby_dot, "connected");
+    else
+      gtk_widget_remove_css_class (overlay->standby_dot, "connected");
+  }
 }
 
 void
@@ -446,7 +717,7 @@ ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
   if (detail != NULL)
     gtk_label_set_text (overlay->voice_detail, detail);
 
-  if (active && overlay->mode == HA_OVERLAY_MODE_NONE)
+  if (active && (overlay->mode == HA_OVERLAY_MODE_NONE || overlay->mode == HA_OVERLAY_MODE_STANDBY))
     ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_VOICE);
   else if (!active && overlay->mode == HA_OVERLAY_MODE_VOICE)
     ha_layer_overlay_hide (overlay);
@@ -454,6 +725,13 @@ ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
     sync_voice_timer (overlay);
     gtk_widget_queue_draw (GTK_WIDGET (overlay->voice_canvas));
   }
+}
+
+void
+ha_layer_overlay_update_status (HaLayerOverlay *overlay, const HaStatusModel *model)
+{
+  if (overlay != NULL && overlay->settings_view != NULL)
+    ha_settings_view_update_status (overlay->settings_view, model);
 }
 
 void
@@ -467,11 +745,7 @@ ha_layer_overlay_sync_brightness (HaLayerOverlay *overlay, int brightness)
   label = g_strdup_printf ("%d%%", CLAMP (brightness, 0, 100));
   gtk_label_set_text (overlay->brightness_value, label);
   overlay->updating_slider = FALSE;
+  ha_settings_view_sync_brightness (overlay->settings_view, brightness);
 }
 
-GtkWidget *
-ha_layer_overlay_get_sheet_widget (HaLayerOverlay *overlay)
-{
-  g_return_val_if_fail (overlay != NULL, NULL);
-  return overlay->backdrop;
-}
+GtkWidget *ha_layer_overlay_get_sheet_widget (HaLayerOverlay *overlay) { return overlay->backdrop; }

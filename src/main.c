@@ -4,11 +4,12 @@
 #include "ha-lockscreen-clock.h"
 #include "ha-voice-motion.h"
 #include "shell-app.h"
+#include "wallpaper.h"
 
 #include <string.h>
 
 #ifndef HA_SHELL_VERSION
-#define HA_SHELL_VERSION "0.1.0"
+#define HA_SHELL_VERSION "0.2.0"
 #endif
 
 static int
@@ -31,6 +32,7 @@ run_self_test (void)
   g_autoptr (GError) error = NULL;
   g_autoptr (HaDashboardModel) model = NULL;
   g_autoptr (HaDbusCompat) compat = NULL;
+  g_autoptr (HaWallpaper) wp = NULL;
   g_autoptr (GDBusNodeInfo) ss_info = NULL;
   g_autoptr (GDBusNodeInfo) power_info = NULL;
   g_autoptr (GDateTime) now = g_date_time_new_utc (2026, 11, 26, 10, 30, 0);
@@ -72,6 +74,12 @@ run_self_test (void)
   req = ha_agent_client_build_json_request ("/dashboard/action", "{\"card\":\"desk\"}");
   if (time_text == NULL || strcmp (time_text, "10:30") != 0 || req == NULL) {
     g_printerr ("self-test failed: clock or request formatting failed\n");
+    return 1;
+  }
+
+  wp = ha_wallpaper_new (320, 200);
+  if (ha_wallpaper_get_base_surface (wp) == NULL || ha_wallpaper_get_glass_surface (wp) == NULL) {
+    g_printerr ("self-test failed: wallpaper/glass surface generation failed\n");
     return 1;
   }
 

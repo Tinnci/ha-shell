@@ -1,6 +1,6 @@
 # Maintainer: Tinnci
 pkgname=ha-shell
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=0
 pkgdesc="GTK4 + gtk4-layer-shell Wayland smart-home shell for postmarketOS Home Assistant tablets"
 url="https://github.com/Tinnci/ha-shell"

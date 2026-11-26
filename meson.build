@@ -1,7 +1,7 @@
 project(
   'ha-shell',
   'c',
-  version: '0.1.0',
+  version: '0.2.0',
   default_options: ['c_std=gnu11', 'warning_level=2'],
 )
 
@@ -49,6 +49,9 @@ shell_sources = [
   'src/layer-dashboard.c',
   'src/layer-overlay.c',
   'src/dbus-compat.c',
+  'src/wallpaper.c',
+  'src/glass-card.c',
+  'src/settings-view.c',
 ]
 
 ha_shell_exe = executable(
@@ -89,6 +92,14 @@ test_dbus_compat = executable(
   dependencies: [glib_dep, gio_dep],
 )
 test('dbus-compat', test_dbus_compat)
+
+test_wallpaper = executable(
+  'test-wallpaper',
+  ['tests/test_wallpaper.c', 'src/wallpaper.c'],
+  include_directories: include_directories('src'),
+  dependencies: [gtk4_dep, json_glib_dep, cairo_dep, math_dep],
+)
+test('wallpaper', test_wallpaper)
 
 py3 = find_program('python3')
 test(

@@ -10,6 +10,7 @@ HaLayerTopbar *ha_layer_topbar_new (GtkApplication     *app,
                                     gboolean            windowed,
                                     HaTopbarActionFunc  on_control_center,
                                     HaTopbarActionFunc  on_voice_clicked,
+                                    HaTopbarActionFunc  on_settings_clicked,
                                     gpointer            user_data);
 
 void ha_layer_topbar_free (HaLayerTopbar *topbar);

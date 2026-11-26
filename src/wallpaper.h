@@ -1,0 +1,69 @@
+#pragma once
+
+#include <cairo.h>
+#include <glib.h>
+
+typedef enum {
+  HA_WALLPAPER_PRESET_DUNES = 0,
+  HA_WALLPAPER_PRESET_ALPINE,
+  HA_WALLPAPER_PRESET_MIDNIGHT,
+  HA_WALLPAPER_PRESET_FOREST,
+  HA_WALLPAPER_PRESET_CUSTOM,
+  HA_WALLPAPER_PRESET_PHOTO,
+} HaWallpaperPreset;
+
+typedef enum {
+  HA_STANDBY_STYLE_MINIMAL = 0,
+  HA_STANDBY_STYLE_EDITORIAL,
+  HA_STANDBY_STYLE_PHOTO_FRAME,
+} HaStandbyStyle;
+
+typedef struct _HaWallpaper HaWallpaper;
+
+typedef void (*HaWallpaperChangedCallback) (HaWallpaper *wp, gpointer user_data);
+
+HaWallpaper *ha_wallpaper_new (int width, int height);
+void ha_wallpaper_free (HaWallpaper *wp);
+
+void ha_wallpaper_set_size (HaWallpaper *wp, int width, int height);
+int ha_wallpaper_get_width (const HaWallpaper *wp);
+int ha_wallpaper_get_height (const HaWallpaper *wp);
+
+HaWallpaperPreset ha_wallpaper_get_preset (const HaWallpaper *wp);
+const char *ha_wallpaper_get_preset_id (const HaWallpaper *wp);
+void ha_wallpaper_set_preset (HaWallpaper *wp, HaWallpaperPreset preset);
+gboolean ha_wallpaper_set_preset_id (HaWallpaper *wp, const char *preset_id);
+
+void ha_wallpaper_set_custom_color (HaWallpaper *wp, int hue, int lightness);
+int ha_wallpaper_get_hue (const HaWallpaper *wp);
+int ha_wallpaper_get_lightness (const HaWallpaper *wp);
+
+const char *ha_wallpaper_get_photo_path (const HaWallpaper *wp);
+gboolean ha_wallpaper_set_photo_path (HaWallpaper *wp, const char *path);
+
+gboolean ha_wallpaper_get_night_glass (const HaWallpaper *wp);
+void ha_wallpaper_set_night_glass (HaWallpaper *wp, gboolean night_glass);
+
+HaStandbyStyle ha_wallpaper_get_standby_style (const HaWallpaper *wp);
+const char *ha_wallpaper_get_standby_style_id (const HaWallpaper *wp);
+void ha_wallpaper_set_standby_style (HaWallpaper *wp, HaStandbyStyle style);
+gboolean ha_wallpaper_set_standby_style_id (HaWallpaper *wp, const char *style_id);
+
+cairo_surface_t *ha_wallpaper_get_base_surface (HaWallpaper *wp);
+cairo_surface_t *ha_wallpaper_get_glass_surface (HaWallpaper *wp);
+
+GPtrArray *ha_wallpaper_scan_photos (void);
+
+char *ha_wallpaper_default_prefs_path (void);
+gboolean ha_wallpaper_load_prefs (HaWallpaper *wp);
+gboolean ha_wallpaper_load_prefs_from (HaWallpaper *wp, const char *path);
+gboolean ha_wallpaper_save_prefs (const HaWallpaper *wp);
+gboolean ha_wallpaper_save_prefs_to (const HaWallpaper *wp, const char *path);
+
+guint ha_wallpaper_add_listener (HaWallpaper                *wp,
+                                 HaWallpaperChangedCallback  cb,
+                                 gpointer                    user_data);
+void ha_wallpaper_remove_listener (HaWallpaper *wp, guint id);
+void ha_wallpaper_touch (HaWallpaper *wp);
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (HaWallpaper, ha_wallpaper_free)

@@ -1,23 +1,18 @@
-/* ha-shell HomeView-Pro8 Bento Glass Theme (GTK4) */
+/* ha-shell v0.2 HomeView-Pro8 Bento Glass Theme (GTK4) */
 
 window.ha-shell-root,
 window.ha-dashboard-window,
 window.ha-topbar-window,
 window.ha-overlay-window {
   background: transparent;
-  color: #f4f7fb;
+  color: #f8fbff;
   font-family: "Adwaita Sans", "Noto Sans CJK SC", sans-serif;
 }
 
-.ha-dashboard-bg {
-  background: radial-gradient(circle at 22% 18%, rgba(28, 76, 94, 0.92), rgba(10, 17, 28, 0.98) 72%);
-  padding: 18px 20px 16px 20px;
-}
-
+/* Transparent Floating Status Bar */
 .ha-topbar-bar {
-  background: linear-gradient(180deg, rgba(12, 20, 32, 0.92), rgba(12, 20, 32, 0.72));
-  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
-  padding: 6px 16px;
+  background: transparent;
+  padding: 6px 20px;
 }
 
 .ha-topbar-clock {
@@ -25,22 +20,24 @@ window.ha-overlay-window {
   font-weight: 700;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
 .ha-topbar-date {
   font-size: 13px;
   font-weight: 500;
-  color: rgba(235, 242, 252, 0.72);
+  color: rgba(242, 247, 255, 0.88);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
 }
 
 .ha-status-pill {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(14, 22, 36, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 999px;
   padding: 4px 12px;
   font-size: 12px;
   font-weight: 600;
-  color: rgba(242, 247, 255, 0.92);
+  color: #f8fbff;
 }
 
 .ha-status-dot {
@@ -56,86 +53,90 @@ window.ha-overlay-window {
 }
 
 .ha-pill-button {
-  background: rgba(255, 255, 255, 0.10);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 28, 44, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 999px;
   padding: 4px 12px;
   min-height: 28px;
-  color: #f4f7fb;
+  color: #f8fbff;
   font-weight: 600;
 }
 
 .ha-pill-button:hover {
-  background: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.22);
 }
 
 .ha-pill-button.active {
-  background: rgba(74, 212, 204, 0.28);
-  border-color: rgba(112, 232, 224, 0.75);
+  background: rgba(74, 212, 204, 0.34);
+  border-color: rgba(112, 232, 224, 0.85);
   color: #ffffff;
 }
 
-/* Bento Glass Cards */
-.bento-card {
-  background: linear-gradient(145deg, rgba(26, 40, 58, 0.74), rgba(14, 22, 35, 0.68));
-  border: 1px solid rgba(232, 241, 255, 0.16);
-  border-radius: 26px;
-  padding: 18px 20px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.26);
+.ha-dashboard-fg {
+  padding: 50px 26px 12px 26px;
 }
 
-.bento-hero-weather {
-  background: linear-gradient(135deg, rgba(31, 67, 94, 0.82), rgba(17, 30, 48, 0.72));
+.hv-hero-pad {
+  padding: 20px 22px;
 }
 
-.bento-hero-home {
-  background: linear-gradient(135deg, rgba(23, 62, 68, 0.82), rgba(15, 28, 42, 0.72));
+.hv-mini-pad {
+  padding: 12px 14px;
 }
 
-.bento-hero-temp {
-  font-size: 40px;
-  font-weight: 700;
+.bento-device-inner {
+  padding: 14px 16px;
+}
+
+.hv-weather-temp {
+  font-size: 64px;
+  font-weight: 300;
   color: #ffffff;
   font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 12px rgba(4, 10, 22, 0.38);
+}
+
+.hv-home-big {
+  font-size: 28px;
+  font-weight: 600;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.hv-home-badge {
+  background: #b8732a;
+  border-radius: 10px;
+  color: #ffffff;
 }
 
 .bento-card-head {
   font-size: 16px;
   font-weight: 700;
-  color: #f5f9ff;
+  color: #f8fbff;
 }
 
 .bento-card-caption {
   font-size: 12px;
   font-weight: 600;
-  color: rgba(220, 233, 248, 0.65);
+  color: rgba(235, 243, 255, 0.72);
 }
 
 .bento-card-meta {
   font-size: 13px;
   font-weight: 500;
-  color: rgba(228, 238, 250, 0.82);
+  color: rgba(235, 243, 255, 0.88);
 }
 
-.bento-device-card {
-  background: linear-gradient(145deg, rgba(24, 35, 52, 0.76), rgba(14, 22, 34, 0.70));
-  border: 1px solid rgba(230, 240, 255, 0.16);
-  border-radius: 22px;
-  padding: 14px 16px;
-  min-height: 118px;
+.bento-metric-val {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
 }
 
-.bento-device-card.active {
-  background: linear-gradient(145deg, rgba(30, 96, 102, 0.84), rgba(19, 55, 68, 0.78));
-  border-color: rgba(114, 230, 224, 0.65);
-}
-
-.bento-device-card.unavailable {
-  opacity: 0.56;
-}
-
-.bento-device-card.pending {
-  border-color: rgba(135, 204, 255, 0.90);
+.bento-metric-cap {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(232, 241, 255, 0.76);
 }
 
 .bento-device-value {
@@ -145,39 +146,115 @@ window.ha-overlay-window {
 }
 
 .bento-action-btn {
-  background: rgba(255, 255, 255, 0.11);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 14px;
   min-width: 36px;
   min-height: 36px;
   padding: 4px 10px;
-  color: #f4f7fb;
+  color: #f8fbff;
 }
 
 .bento-action-btn:hover {
-  background: rgba(255, 255, 255, 0.20);
+  background: rgba(255, 255, 255, 0.26);
 }
 
-/* Floating Glass Dock */
-.ha-glass-dock {
-  background: linear-gradient(180deg, rgba(24, 34, 50, 0.86), rgba(15, 22, 34, 0.90));
-  border: 1px solid rgba(235, 244, 255, 0.18);
+/* HomeView-Pro8 Colored App Shortcuts & Glass Dock */
+.hv-shortcut-btn {
+  background: transparent;
+  border: none;
+  padding: 4px;
+}
+
+.hv-shortcut-badge {
+  border-radius: 20px;
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
+}
+
+.hv-shortcut-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #f8fbff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.hv-dock-inner {
+  padding: 10px 16px;
+}
+
+.hv-dock-btn {
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+  padding: 0;
+}
+
+.badge-amber {
+  background: linear-gradient(155deg, #c97f2d, #9b5919);
+}
+
+.badge-rose {
+  background: linear-gradient(155deg, #c93769, #921c4b);
+}
+
+.badge-indigo {
+  background: linear-gradient(155deg, #5462d6, #323c9c);
+}
+
+.badge-teal {
+  background: linear-gradient(155deg, #2b8e85, #1b655f);
+}
+
+.badge-blue {
+  background: linear-gradient(155deg, #3274d9, #1f4f9e);
+}
+
+.badge-slate {
+  background: linear-gradient(155deg, #4b5d73, #2d3847);
+}
+
+.hv-home-indicator {
+  background: rgba(255, 255, 255, 0.72);
   border-radius: 999px;
-  padding: 8px 14px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
 }
 
-/* Overlay Sheet (Control Center / Voice Focus / App Drawer) */
+/* Standby Clock Faces */
+.standby-minimal .hv-standby-clock {
+  font-size: 120px;
+  font-weight: 300;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 4px 22px rgba(0, 0, 0, 0.48);
+}
+
+.standby-editorial .hv-standby-clock,
+.standby-photo-frame .hv-standby-clock {
+  font-size: 104px;
+  font-weight: 700;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.55);
+}
+
+.hv-standby-date {
+  font-size: 22px;
+  font-weight: 500;
+  color: rgba(242, 248, 255, 0.88);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+/* Overlay Sheet & 2-Pane Settings */
 .ha-overlay-backdrop {
-  background: rgba(5, 10, 18, 0.62);
+  background: rgba(5, 10, 18, 0.58);
 }
 
 .ha-overlay-sheet {
-  background: linear-gradient(160deg, rgba(24, 36, 54, 0.95), rgba(13, 21, 33, 0.96));
-  border: 1px solid rgba(232, 242, 255, 0.20);
+  background: linear-gradient(160deg, rgba(24, 34, 50, 0.95), rgba(14, 21, 33, 0.96));
+  border: 1px solid rgba(232, 242, 255, 0.24);
   border-radius: 28px;
-  padding: 22px 24px;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
+  padding: 20px 24px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.50);
 }
 
 .ha-overlay-title {
@@ -186,15 +263,24 @@ window.ha-overlay-window {
   color: #ffffff;
 }
 
+.hv-settings-nav-row {
+  padding: 8px 6px;
+}
+
+.hv-settings-badge {
+  border-radius: 8px;
+  color: #ffffff;
+}
+
 .ha-app-tile {
   background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 18px;
   padding: 12px;
-  color: #f4f7fb;
+  color: #f8fbff;
 }
 
 .ha-app-tile:hover {
-  background: rgba(92, 214, 208, 0.22);
-  border-color: rgba(114, 230, 224, 0.60);
+  background: rgba(92, 214, 208, 0.24);
+  border-color: rgba(114, 230, 224, 0.65);
 }
