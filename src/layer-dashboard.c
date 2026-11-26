@@ -263,30 +263,16 @@ on_photo_thumb_draw (GtkDrawingArea *area,
   sw = cairo_image_surface_get_width (surf);
   sh = cairo_image_surface_get_height (surf);
   cairo_save (cr);
-  /* Rounded clip matching glass card radius 22 */
-  double r = 22.0;
-  cairo_new_sub_path (cr);
-  cairo_arc (cr, w - r, r, r, -G_PI_2, 0.0);
-  cairo_arc (cr, w - r, h - r, r, 0.0, G_PI_2);
-  cairo_arc (cr, r, h - r, r, G_PI_2, G_PI);
-  cairo_arc (cr, r, r, r, G_PI, G_PI * 1.5);
-  cairo_close_path (cr);
+  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, HA_RADIUS_HERO);
   cairo_clip (cr);
 
+  cairo_save (cr);
   cairo_scale (cr, (double) w / (double) sw, (double) h / (double) sh);
   cairo_set_source_surface (cr, surf, 0, 0);
   cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
   cairo_paint (cr);
   cairo_restore (cr);
 
-  cairo_save (cr);
-  cairo_new_sub_path (cr);
-  cairo_arc (cr, w - r, r, r, -G_PI_2, 0.0);
-  cairo_arc (cr, w - r, h - r, r, 0.0, G_PI_2);
-  cairo_arc (cr, r, h - r, r, G_PI_2, G_PI);
-  cairo_arc (cr, r, r, r, G_PI, G_PI * 1.5);
-  cairo_close_path (cr);
-  cairo_clip (cr);
   cairo_pattern_t *scrim = cairo_pattern_create_linear (0, h * 0.35, 0, h);
   cairo_pattern_add_color_stop_rgba (scrim, 0.0, 0.0, 0.0, 0.0, 0.0);
   cairo_pattern_add_color_stop_rgba (scrim, 1.0, 0.04, 0.07, 0.12, 0.72);
@@ -294,6 +280,20 @@ on_photo_thumb_draw (GtkDrawingArea *area,
   cairo_paint (cr);
   cairo_pattern_destroy (scrim);
   cairo_restore (cr);
+
+  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, HA_RADIUS_HERO);
+  cairo_set_source_rgba (cr, 0.91, 0.95, 1.0, 0.36);
+  cairo_set_line_width (cr, 1.0);
+  cairo_stroke (cr);
+
+  double glint_inset = MIN (HA_RADIUS_HERO * 1.15, w * 0.45);
+  if (w > glint_inset * 2.0 + 4.0) {
+    cairo_move_to (cr, glint_inset, 1.5);
+    cairo_line_to (cr, w - glint_inset, 1.5);
+    cairo_set_source_rgba (cr, 0.97, 0.99, 1.0, 0.46);
+    cairo_set_line_width (cr, 1.0);
+    cairo_stroke (cr);
+  }
 }
 
 static void
@@ -483,7 +483,7 @@ build_device_tile (HaLayerDashboard *dash, JsonObject *card)
   gtk_box_append (GTK_BOX (footer), actions_box);
   gtk_box_append (GTK_BOX (inner), footer);
 
-  glass = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 22.0, inner);
+  glass = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_CARD, inner);
   gtk_widget_set_size_request (glass, -1, 118);
   if (active)
     gtk_widget_add_css_class (glass, "active");
@@ -647,7 +647,7 @@ make_shortcut_tile (const char *icon_name,
   gtk_widget_add_css_class (badge, "hv-shortcut-badge");
   if (tile_class != NULL)
     gtk_widget_add_css_class (badge, tile_class);
-  gtk_widget_set_size_request (badge, 66, 66);
+  gtk_widget_set_size_request (badge, 64, 64);
   gtk_widget_set_halign (badge, GTK_ALIGN_CENTER);
   gtk_widget_set_halign (ic, GTK_ALIGN_CENTER);
   gtk_widget_set_hexpand (ic, TRUE);
@@ -698,7 +698,7 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (w_inner), GTK_WIDGET (dash->weather_temp));
   gtk_box_append (GTK_BOX (w_inner), GTK_WIDGET (dash->weather_hint));
   gtk_box_append (GTK_BOX (w_inner), w_metrics);
-  GtkWidget *w_card = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 28.0, w_inner);
+  GtkWidget *w_card = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, w_inner);
   gtk_widget_set_hexpand (w_card, TRUE);
   gtk_widget_set_size_request (w_card, 350, 290);
 
@@ -766,7 +766,7 @@ build_bento_page (HaLayerDashboard *dash)
     gtk_box_append (GTK_BOX (m_inner), GTK_WIDGET (dash->home_minis[i].title));
     gtk_box_append (GTK_BOX (m_inner), GTK_WIDGET (dash->home_minis[i].value));
 
-    m_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 16.0, m_inner);
+    m_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_MINI_TILE, m_inner);
     gtk_widget_set_size_request (m_wrap, -1, 78);
     g_object_set_data (G_OBJECT (m_wrap), "ha-mini-index", GINT_TO_POINTER (i));
     g_signal_connect (click, "released", G_CALLBACK (on_mini_tile_clicked), dash);
@@ -789,7 +789,7 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (h_inner), h_temps);
   gtk_box_append (GTK_BOX (h_inner), h_minis_row);
   gtk_box_append (GTK_BOX (h_inner), h_footer);
-  GtkWidget *h_card = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 28.0, h_inner);
+  GtkWidget *h_card = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, h_inner);
   gtk_widget_set_hexpand (h_card, TRUE);
   gtk_widget_set_size_request (h_card, 350, 290);
 
@@ -814,7 +814,7 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (photo_labels), GTK_WIDGET (make_label (zh ? "桌面壁纸与相册" : "Wallpaper & Photos", "bento-card-head", PANGO_ELLIPSIZE_END, FALSE)));
   gtk_overlay_set_child (GTK_OVERLAY (photo_overlay), dash->photo_area);
   gtk_overlay_add_overlay (GTK_OVERLAY (photo_overlay), photo_labels);
-  photo_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 22.0, photo_overlay);
+  photo_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, photo_overlay);
   gtk_widget_set_size_request (photo_wrap, 340, 136);
   g_signal_connect (photo_tap, "released", G_CALLBACK (on_photo_card_released), dash);
   gtk_widget_add_controller (photo_wrap, GTK_EVENT_CONTROLLER (photo_tap));
@@ -841,7 +841,7 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (m_card_in), m_card_top);
   gtk_box_append (GTK_BOX (m_card_in), GTK_WIDGET (dash->media_mini_state));
   gtk_box_append (GTK_BOX (m_card_in), dash->media_mini_btn);
-  m_card_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 22.0, m_card_in);
+  m_card_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, m_card_in);
   gtk_widget_add_css_class (m_card_wrap, "hv-media-accent");
   gtk_widget_set_size_request (m_card_wrap, 163, 140);
   g_signal_connect (media_tap, "released", G_CALLBACK (on_media_mini_card_released), dash);
@@ -861,7 +861,7 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (v_card_in), v_card_top);
   gtk_box_append (GTK_BOX (v_card_in), GTK_WIDGET (dash->voice_mini_state));
   gtk_box_append (GTK_BOX (v_card_in), GTK_WIDGET (make_label ("Wyoming", "bento-metric-cap", PANGO_ELLIPSIZE_END, FALSE)));
-  v_card_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 22.0, v_card_in);
+  v_card_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, v_card_in);
   gtk_widget_set_size_request (v_card_wrap, 163, 140);
   g_signal_connect (voice_tap, "released", G_CALLBACK (on_voice_card_released), dash);
   gtk_widget_add_controller (v_card_wrap, GTK_EVENT_CONTROLLER (voice_tap));
@@ -921,7 +921,7 @@ build_media_page (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (inner), GTK_WIDGET (dash->media_hero_detail));
   gtk_box_append (GTK_BOX (inner), dash->media_actions_box);
 
-  card = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 28.0, inner);
+  card = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, inner);
   gtk_widget_set_size_request (card, 640, 290);
   gtk_box_append (GTK_BOX (page), card);
   return page;
@@ -1009,7 +1009,7 @@ make_dock_icon (const char *icon_name,
   gtk_widget_add_css_class (btn, "hv-dock-btn");
   if (badge_class != NULL)
     gtk_widget_add_css_class (btn, badge_class);
-  gtk_widget_set_size_request (btn, 54, 54);
+  gtk_widget_set_size_request (btn, 56, 56);
   gtk_widget_set_valign (btn, GTK_ALIGN_CENTER);
   gtk_widget_set_vexpand (btn, FALSE);
   gtk_widget_set_hexpand (btn, FALSE);
@@ -1126,7 +1126,7 @@ ha_layer_dashboard_new (GtkApplication             *app,
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("preferences-other-symbolic", zh ? "控制中心" : "Controls", "badge-blue", G_CALLBACK (on_open_controls_cb), dash, -1));
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("emblem-system-symbolic", zh ? "设置" : "Settings", "badge-slate", G_CALLBACK (on_open_settings_cb), dash, -1));
 
-  dock_glass = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 28.0, dock_inner);
+  dock_glass = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_DOCK, dock_inner);
   gtk_widget_set_vexpand (dock_wrap, FALSE);
   gtk_widget_set_vexpand (dock_glass, FALSE);
   gtk_widget_set_valign (dock_glass, GTK_ALIGN_CENTER);
@@ -1444,7 +1444,7 @@ ha_layer_dashboard_update_diagnostics (HaLayerDashboard *dash, const HaStatusMod
     gtk_box_append (GTK_BOX (box), GTK_WIDGET (make_label (titles[i], "bento-card-head", PANGO_ELLIPSIZE_END, FALSE)));
     gtk_box_append (GTK_BOX (box), GTK_WIDGET (make_label (rows[i]->summary ? rows[i]->summary : "--", "bento-device-value", PANGO_ELLIPSIZE_END, FALSE)));
     gtk_box_append (GTK_BOX (box), GTK_WIDGET (make_label (rows[i]->detail ? rows[i]->detail : "", "bento-card-meta", PANGO_ELLIPSIZE_NONE, TRUE)));
-    glass = ha_glass_wrap (dash->wallpaper, dash->root_overlay, 22.0, box);
+    glass = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_CARD, box);
     if (ok)
       gtk_widget_add_css_class (glass, "active");
     gtk_widget_set_size_request (glass, -1, 128);

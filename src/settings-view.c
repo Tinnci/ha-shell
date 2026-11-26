@@ -1,5 +1,6 @@
 #include "settings-view.h"
 
+#include "glass-card.h"
 #include "ha-agent-client.h"
 #include "ha-i18n.h"
 
@@ -279,21 +280,31 @@ on_mini_preview_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer 
   sw = cairo_image_surface_get_width (surf);
   sh = cairo_image_surface_get_height (surf);
   cairo_save (cr);
+  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, HA_RADIUS_PREVIEW);
+  cairo_clip (cr);
+
+  cairo_save (cr);
   cairo_scale (cr, (double) w / (double) sw, (double) h / (double) sh);
   cairo_set_source_surface (cr, surf, 0, 0);
   cairo_paint (cr);
   cairo_restore (cr);
 
-  /* Mini Bento preview card outlines like wallpaper.png */
+  /* Mini Bento preview card outlines with concentric 8px smooth corners */
   double cw = (w - 40) / 3.0;
   for (int i = 0; i < 3; i++) {
+    ha_cairo_smooth_rounded_rect (cr, 14 + i * (cw + 6), h * 0.42, cw, h * 0.34, 8.0);
     cairo_set_source_rgba (cr, 0.08, 0.14, 0.22, ha_wallpaper_get_night_glass (s->wallpaper) ? 0.56 : 0.34);
-    cairo_rectangle (cr, 14 + i * (cw + 6), h * 0.42, cw, h * 0.34);
     cairo_fill_preserve (cr);
     cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.42);
     cairo_set_line_width (cr, 1.0);
     cairo_stroke (cr);
   }
+  cairo_restore (cr);
+
+  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, HA_RADIUS_PREVIEW);
+  cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.28);
+  cairo_set_line_width (cr, 1.0);
+  cairo_stroke (cr);
 }
 
 static void

@@ -77,7 +77,7 @@ window.ha-overlay-window {
 }
 
 .hv-hero-pad {
-  padding: 20px 22px;
+  padding: 16px 18px;
 }
 
 .hv-mini-pad {
@@ -148,7 +148,7 @@ window.ha-overlay-window {
 .bento-action-btn {
   background: rgba(255, 255, 255, 0.14);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 14px;
+  border-radius: 10px;
   min-width: 36px;
   min-height: 36px;
   padding: 4px 10px;
@@ -167,7 +167,7 @@ window.ha-overlay-window {
 }
 
 .hv-shortcut-badge {
-  border-radius: 20px;
+  border-radius: 16px;
   color: #ffffff;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
 }
@@ -180,11 +180,11 @@ window.ha-overlay-window {
 }
 
 .hv-dock-inner {
-  padding: 10px 16px;
+  padding: 12px;
 }
 
 .hv-dock-btn {
-  border-radius: 18px;
+  border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.26);
   color: #ffffff;
   padding: 0;
@@ -253,7 +253,7 @@ window.ha-overlay-window {
   background: linear-gradient(160deg, rgba(24, 34, 50, 0.95), rgba(14, 21, 33, 0.96));
   border: 1px solid rgba(232, 242, 255, 0.24);
   border-radius: 28px;
-  padding: 20px 24px;
+  padding: 20px 22px;
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.50);
 }
 
@@ -275,7 +275,7 @@ window.ha-overlay-window {
 .ha-app-tile {
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 18px;
+  border-radius: 14px;
   padding: 12px;
   color: #f8fbff;
 }

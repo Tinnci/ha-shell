@@ -45,4 +45,11 @@ assert "pkgname=ha-shell" in apkbuild
 assert "gtk4-layer-shell-dev" in apkbuild
 assert re.search(r"abuild-meson\s+\.\s+output", apkbuild)
 
+# Concentric corner-radius contract (R_outer 28 - padding 12 = R_inner 16)
+assert re.search(r"\.hv-dock-inner\s*\{[^}]*padding:\s*12px;", css, re.DOTALL)
+assert re.search(r"\.hv-dock-btn\s*\{[^}]*border-radius:\s*16px;", css, re.DOTALL)
+glass_h = (ROOT / "src" / "glass-card.h").read_text(encoding="utf-8")
+assert "HA_RADIUS_DOCK      28.0" in glass_h
+assert "ha_cairo_smooth_rounded_rect" in glass_h
+
 print("CSS and session contract checks passed")

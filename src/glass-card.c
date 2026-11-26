@@ -13,19 +13,39 @@ typedef struct {
   guint listener_id;
 } GlassSurfaceCtx;
 
-static void
-rounded_rect_path (cairo_t *cr, double x, double y, double w, double h, double r)
+void
+ha_cairo_smooth_rounded_rect (cairo_t *cr,
+                              double   x,
+                              double   y,
+                              double   w,
+                              double   h,
+                              double   r)
 {
   double right = x + w;
   double bottom = y + h;
+  double s, d;
+
   if (w <= 0 || h <= 0)
     return;
-  r = MIN (r, MIN (w, h) * 0.5);
+  if (r <= 0.0) {
+    cairo_rectangle (cr, x, y, w, h);
+    return;
+  }
+
+  /* Continuous squircle-inspired corner: extends 1.24*r along edge, Bezier handle at 0.54*r */
+  s = MIN (r * 1.24, MIN (w, h) * 0.49);
+  d = s * (0.54 / 1.24);
+
   cairo_new_sub_path (cr);
-  cairo_arc (cr, right - r, y + r, r, -GLASS_PI * 0.5, 0.0);
-  cairo_arc (cr, right - r, bottom - r, r, 0.0, GLASS_PI * 0.5);
-  cairo_arc (cr, x + r, bottom - r, r, GLASS_PI * 0.5, GLASS_PI);
-  cairo_arc (cr, x + r, y + r, r, GLASS_PI, GLASS_PI * 1.5);
+  cairo_move_to (cr, x + s, y);
+  cairo_line_to (cr, right - s, y);
+  cairo_curve_to (cr, right - d, y, right, y + d, right, y + s);
+  cairo_line_to (cr, right, bottom - s);
+  cairo_curve_to (cr, right, bottom - d, right - d, bottom, right - s, bottom);
+  cairo_line_to (cr, x + s, bottom);
+  cairo_curve_to (cr, x + d, bottom, x, bottom - d, x, bottom - s);
+  cairo_line_to (cr, x, y + s);
+  cairo_curve_to (cr, x, y + d, x + d, y, x + s, y);
   cairo_close_path (cr);
 }
 
@@ -50,7 +70,7 @@ on_glass_draw (GtkDrawingArea *area,
   night_glass = ctx->wp != NULL && ha_wallpaper_get_night_glass (ctx->wp);
 
   cairo_save (cr);
-  rounded_rect_path (cr, 0.5, 0.5, w - 1.0, h - 1.0, ctx->radius);
+  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, ctx->radius);
   cairo_clip (cr);
 
   glass = ctx->wp != NULL ? ha_wallpaper_get_glass_surface (ctx->wp) : NULL;
@@ -108,7 +128,7 @@ on_glass_draw (GtkDrawingArea *area,
   cairo_restore (cr);
 
   /* Crisp outer glass border + top specular glint */
-  rounded_rect_path (cr, 0.5, 0.5, w - 1.0, h - 1.0, ctx->radius);
+  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, ctx->radius);
   if (is_pending)
     cairo_set_source_rgba (cr, 0.53, 0.80, 1.0, 0.88);
   else if (is_active)
@@ -118,9 +138,10 @@ on_glass_draw (GtkDrawingArea *area,
   cairo_set_line_width (cr, (is_active || is_pending) ? 1.5 : 1.0);
   cairo_stroke (cr);
 
-  if (w > ctx->radius * 2.0 + 4.0) {
-    cairo_move_to (cr, ctx->radius, 1.5);
-    cairo_line_to (cr, w - ctx->radius, 1.5);
+  double glint_inset = MIN (ctx->radius * 1.15, w * 0.45);
+  if (w > glint_inset * 2.0 + 4.0) {
+    cairo_move_to (cr, glint_inset, 1.5);
+    cairo_line_to (cr, w - glint_inset, 1.5);
     cairo_set_source_rgba (cr, 0.97, 0.99, 1.0, is_unavail ? 0.12 : (night_glass ? 0.32 : 0.46));
     cairo_set_line_width (cr, 1.0);
     cairo_stroke (cr);
