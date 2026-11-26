@@ -69,7 +69,8 @@ ha_shell_exe = executable(
 )
 
 install_data('data/ha-shell.css', install_dir: datadir)
-install_subdir('data/icons', install_dir: datadir)
+install_subdir('data/icons/hicolor', install_dir: datadir / 'icons')
+install_subdir('data/icons/hicolor/scalable/actions', install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable')
 install_data('session/ha-shell-session', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
 install_data('session/ha-shell.desktop', install_dir: get_option('datadir') / 'wayland-sessions')
 install_data('session/phoc.ini', install_dir: datadir)

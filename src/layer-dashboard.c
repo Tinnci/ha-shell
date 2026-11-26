@@ -378,9 +378,12 @@ build_hero_cards (HaLayerDashboard *dash)
   dash->weather_icon = GTK_IMAGE (gtk_image_new_from_icon_name ("kukui-weather-sunny-symbolic"));
   gtk_image_set_pixel_size (dash->weather_icon, 26);
   dash->weather_cond = make_label (zh ? "实时天气" : "Weather", "bento-card-head", PANGO_ELLIPSIZE_END, FALSE);
+  GtkWidget *weather_caption = GTK_WIDGET (make_label (zh ? "户外环境" : "Outdoor", "bento-card-caption", PANGO_ELLIPSIZE_END, FALSE));
+  gtk_widget_set_hexpand (weather_caption, FALSE);
+  gtk_widget_set_halign (weather_caption, GTK_ALIGN_END);
   gtk_box_append (GTK_BOX (weather_top), GTK_WIDGET (dash->weather_icon));
   gtk_box_append (GTK_BOX (weather_top), GTK_WIDGET (dash->weather_cond));
-  gtk_box_append (GTK_BOX (weather_top), GTK_WIDGET (make_label (zh ? "户外环境" : "Outdoor", "bento-card-caption", PANGO_ELLIPSIZE_END, FALSE)));
+  gtk_box_append (GTK_BOX (weather_top), weather_caption);
   dash->weather_temp = make_label ("--°", "bento-hero-temp", PANGO_ELLIPSIZE_END, FALSE);
   dash->weather_detail = make_label ("", "bento-card-meta", PANGO_ELLIPSIZE_END, FALSE);
   dash->weather_hint = make_label ("", "bento-card-caption", PANGO_ELLIPSIZE_END, FALSE);
@@ -453,7 +456,10 @@ ha_layer_dashboard_new (GtkApplication             *app,
     gtk_layer_set_anchor (dash->window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
     gtk_layer_set_anchor (dash->window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
     gtk_layer_set_exclusive_zone (dash->window, 0);
-    gtk_layer_set_keyboard_mode (dash->window, GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND);
+    gtk_layer_set_keyboard_mode (dash->window,
+                                 gtk_layer_get_protocol_version () >= 4
+                                   ? GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND
+                                   : GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
   }
 
   dash->root_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);

@@ -5,6 +5,15 @@ COMPOSITOR="${PHOC_BIN:-/usr/bin/phoc}"
 PHOC_INI="/etc/ha-shell/phoc.ini"
 HA_SHELL_BIN="${HA_SHELL_BIN:-/usr/bin/ha-shell}"
 
+if [ "${1:-}" = "--inner" ]; then
+  export XDG_CURRENT_DESKTOP="HA-Shell"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR 2>/dev/null || true
+    systemctl --user start pipewire.service pipewire-pulse.service wireplumber.service kukui-display-agent.service wyoming-satellite.service 2>/dev/null || true
+  fi
+  exec "${HA_SHELL_BIN}"
+fi
+
 if [ ! -f "${PHOC_INI}" ] && [ -f /usr/share/ha-shell/phoc.ini ]; then
   PHOC_INI="/usr/share/ha-shell/phoc.ini"
 elif [ ! -f "${PHOC_INI}" ] && [ -f /usr/share/phosh/phoc.ini ]; then
@@ -24,12 +33,4 @@ fi
 [ -n "${WLR_BACKENDS:-}" ] || WLR_BACKENDS=drm,libinput
 export WLR_BACKENDS
 
-LAUNCH_INNER="
-if command -v systemctl >/dev/null 2>&1; then
-  systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR 2>/dev/null || true
-  systemctl --user start pipewire.service pipewire-pulse.service wireplumber.service kukui-display-agent.service wyoming-satellite.service 2>/dev/null || true
-fi
-exec ${HA_SHELL_BIN}
-"
-
-exec ${SYSTEMD_CAT} ${DBUS_RUN_SESSION} "${COMPOSITOR}" -v -S -C "${PHOC_INI}" -E "sh -lc '${LAUNCH_INNER}'"
+exec ${SYSTEMD_CAT} ${DBUS_RUN_SESSION} "${COMPOSITOR}" -v -S -C "${PHOC_INI}" -E "/usr/bin/ha-shell-session --inner"
