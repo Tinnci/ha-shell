@@ -1,6 +1,7 @@
 #include "layer-dashboard.h"
 
 #include "glass-card.h"
+#include "glass-icon.h"
 #include "ha-agent-client.h"
 #include "ha-dashboard-model.h"
 #include "ha-i18n.h"
@@ -723,31 +724,27 @@ make_metric_col (const char *icon_name, GtkLabel **out_value, const char *cap_te
 }
 
 static GtkWidget *
-make_shortcut_tile (const char *icon_name,
-                    const char *label_text,
-                    const char *tile_class,
-                    GCallback   cb,
-                    gpointer    user_data,
-                    int         carousel_idx)
+make_shortcut_tile (HaLayerDashboard *dash,
+                    const char       *icon_name,
+                    const char       *label_text,
+                    const char       *tile_class,
+                    GCallback         cb,
+                    gpointer          user_data,
+                    int               carousel_idx)
 {
   GtkWidget *btn = gtk_button_new ();
   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
-  GtkWidget *badge = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *ic = gtk_image_new_from_icon_name (icon_name);
+  GtkWidget *badge = ha_glass_icon_new (dash->wallpaper,
+                                        dash->root_overlay,
+                                        icon_name,
+                                        ha_glass_tint_from_class (tile_class),
+                                        64,
+                                        28,
+                                        HA_RADIUS_ICON_SHORTCUT);
   GtkWidget *lbl = gtk_label_new (label_text);
 
   gtk_widget_add_css_class (btn, "hv-shortcut-btn");
   gtk_widget_set_halign (box, GTK_ALIGN_CENTER);
-  gtk_widget_add_css_class (badge, "hv-shortcut-badge");
-  if (tile_class != NULL)
-    gtk_widget_add_css_class (badge, tile_class);
-  gtk_widget_set_size_request (badge, 64, 64);
-  gtk_widget_set_halign (badge, GTK_ALIGN_CENTER);
-  gtk_widget_set_halign (ic, GTK_ALIGN_CENTER);
-  gtk_widget_set_hexpand (ic, TRUE);
-  gtk_image_set_pixel_size (GTK_IMAGE (ic), 28);
-  gtk_box_append (GTK_BOX (badge), ic);
-
   gtk_widget_add_css_class (lbl, "hv-shortcut-label");
   gtk_box_append (GTK_BOX (box), badge);
   gtk_box_append (GTK_BOX (box), lbl);
@@ -799,25 +796,21 @@ build_bento_page (HaLayerDashboard *dash)
   /* Column 2: My Home Glass Widget */
   GtkWidget *h_inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
   GtkWidget *h_top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-  GtkWidget *h_badge = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *h_ic = gtk_image_new_from_icon_name ("user-home-symbolic");
+  GtkWidget *h_badge = ha_glass_icon_new (dash->wallpaper,
+                                          dash->root_overlay,
+                                          "user-home-symbolic",
+                                          HA_GLASS_TINT_AMBER,
+                                          32,
+                                          16,
+                                          HA_RADIUS_ICON_SM);
   GtkWidget *h_temps = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 18);
   GtkWidget *h_tcol = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
   GtkWidget *h_hcol = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
   GtkWidget *h_minis_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   GtkWidget *h_footer = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
 
-  gtk_widget_add_css_class (h_badge, "hv-home-badge");
-  gtk_widget_set_size_request (h_badge, 32, 32);
-  gtk_widget_set_hexpand (h_badge, FALSE);
-  gtk_widget_set_vexpand (h_badge, FALSE);
   gtk_widget_set_halign (h_badge, GTK_ALIGN_START);
   gtk_widget_set_valign (h_badge, GTK_ALIGN_CENTER);
-  gtk_widget_set_halign (h_ic, GTK_ALIGN_CENTER);
-  gtk_widget_set_valign (h_ic, GTK_ALIGN_CENTER);
-  gtk_widget_set_hexpand (h_ic, TRUE);
-  gtk_image_set_pixel_size (GTK_IMAGE (h_ic), 18);
-  gtk_box_append (GTK_BOX (h_badge), h_ic);
 
   dash->home_title = make_label (zh ? "我的家" : "My Home", "bento-card-head", PANGO_ELLIPSIZE_END, FALSE);
   dash->home_dot = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
@@ -978,12 +971,12 @@ build_bento_page (HaLayerDashboard *dash)
   /* Quick Shortcuts Row inspired by HomeView-Pro8 desktop */
   GtkWidget *shortcuts = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 24);
   gtk_widget_set_halign (shortcuts, GTK_ALIGN_CENTER);
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile ("user-home-symbolic", zh ? "全部设备" : "Devices", "badge-amber", G_CALLBACK (on_scroll_page_clicked), dash, 2));
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile ("audio-x-generic-symbolic", zh ? "媒体中心" : "Media", "badge-rose", G_CALLBACK (on_scroll_page_clicked), dash, 0));
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile ("preferences-system-time-symbolic", zh ? "待机表盘" : "Standby", "badge-indigo", G_CALLBACK (on_open_standby_cb), dash, -1));
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile ("audio-input-microphone-symbolic", zh ? "语音助手" : "Voice", "badge-teal", G_CALLBACK (on_open_voice_cb), dash, -1));
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile ("emblem-system-symbolic", zh ? "系统设置" : "Settings", "badge-slate", G_CALLBACK (on_open_settings_cb), dash, -1));
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile ("view-grid-symbolic", zh ? "应用" : "Apps", "badge-blue", G_CALLBACK (on_open_apps_cb), dash, -1));
+  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "user-home-symbolic", zh ? "全部设备" : "Devices", "badge-amber", G_CALLBACK (on_scroll_page_clicked), dash, 2));
+  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "audio-x-generic-symbolic", zh ? "媒体中心" : "Media", "badge-rose", G_CALLBACK (on_scroll_page_clicked), dash, 0));
+  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "preferences-system-time-symbolic", zh ? "待机表盘" : "Standby", "badge-indigo", G_CALLBACK (on_open_standby_cb), dash, -1));
+  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "audio-input-microphone-symbolic", zh ? "语音助手" : "Voice", "badge-teal", G_CALLBACK (on_open_voice_cb), dash, -1));
+  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "emblem-system-symbolic", zh ? "系统设置" : "Settings", "badge-slate", G_CALLBACK (on_open_settings_cb), dash, -1));
+  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "view-grid-symbolic", zh ? "应用" : "Apps", "badge-blue", G_CALLBACK (on_open_apps_cb), dash, -1));
 
   gtk_box_append (GTK_BOX (page), hero_row);
   gtk_box_append (GTK_BOX (page), shortcuts);
@@ -1096,26 +1089,30 @@ build_diag_page (HaLayerDashboard *dash)
 }
 
 static GtkWidget *
-make_dock_icon (const char *icon_name,
-                const char *tooltip,
-                const char *badge_class,
-                GCallback   cb,
-                gpointer    user_data,
-                int         carousel_idx)
+make_dock_icon (HaLayerDashboard *dash,
+                const char       *icon_name,
+                const char       *tooltip,
+                const char       *badge_class,
+                GCallback         cb,
+                gpointer          user_data,
+                int               carousel_idx)
 {
   GtkWidget *btn = gtk_button_new ();
-  GtkWidget *ic = gtk_image_new_from_icon_name (icon_name);
+  GtkWidget *icon = ha_glass_icon_new (dash->wallpaper,
+                                       dash->root_overlay,
+                                       icon_name,
+                                       ha_glass_tint_from_class (badge_class),
+                                       56,
+                                       26,
+                                       HA_RADIUS_ICON_DOCK);
 
   gtk_widget_add_css_class (btn, "hv-dock-btn");
-  if (badge_class != NULL)
-    gtk_widget_add_css_class (btn, badge_class);
   gtk_widget_set_size_request (btn, 56, 56);
   gtk_widget_set_valign (btn, GTK_ALIGN_CENTER);
   gtk_widget_set_vexpand (btn, FALSE);
   gtk_widget_set_hexpand (btn, FALSE);
   gtk_widget_set_tooltip_text (btn, tooltip);
-  gtk_image_set_pixel_size (GTK_IMAGE (ic), 26);
-  gtk_button_set_child (GTK_BUTTON (btn), ic);
+  gtk_button_set_child (GTK_BUTTON (btn), icon);
   if (carousel_idx >= 0)
     g_object_set_data (G_OBJECT (btn), "ha-carousel-idx", GINT_TO_POINTER (carousel_idx));
   g_signal_connect (btn, "clicked", cb, user_data);
@@ -1219,13 +1216,13 @@ ha_layer_dashboard_new (GtkApplication             *app,
   dock_inner = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
   gtk_widget_add_css_class (dock_inner, "hv-dock-inner");
 
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("go-home-symbolic", zh ? "主页 Bento" : "Home Bento", "badge-amber", G_CALLBACK (on_scroll_page_clicked), dash, 1));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("view-grid-symbolic", zh ? "全部房间" : "Rooms", "badge-teal", G_CALLBACK (on_scroll_page_clicked), dash, 2));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("audio-x-generic-symbolic", zh ? "媒体播放" : "Media", "badge-rose", G_CALLBACK (on_scroll_page_clicked), dash, 0));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("view-app-grid-symbolic", zh ? "应用与多任务" : "Apps & Recents", "badge-blue", G_CALLBACK (on_open_apps_cb), dash, -1));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("preferences-system-time-symbolic", zh ? "待机表盘" : "Standby Clock", "badge-indigo", G_CALLBACK (on_open_standby_cb), dash, -1));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("preferences-other-symbolic", zh ? "控制中心" : "Controls", "badge-blue", G_CALLBACK (on_open_controls_cb), dash, -1));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon ("emblem-system-symbolic", zh ? "设置" : "Settings", "badge-slate", G_CALLBACK (on_open_settings_cb), dash, -1));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "go-home-symbolic", zh ? "主页 Bento" : "Home Bento", "badge-amber", G_CALLBACK (on_scroll_page_clicked), dash, 1));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "view-grid-symbolic", zh ? "全部房间" : "Rooms", "badge-teal", G_CALLBACK (on_scroll_page_clicked), dash, 2));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "audio-x-generic-symbolic", zh ? "媒体播放" : "Media", "badge-rose", G_CALLBACK (on_scroll_page_clicked), dash, 0));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "view-app-grid-symbolic", zh ? "应用与多任务" : "Apps & Recents", "badge-blue", G_CALLBACK (on_open_apps_cb), dash, -1));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "preferences-system-time-symbolic", zh ? "待机表盘" : "Standby Clock", "badge-indigo", G_CALLBACK (on_open_standby_cb), dash, -1));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "preferences-other-symbolic", zh ? "控制中心" : "Controls", "badge-blue", G_CALLBACK (on_open_controls_cb), dash, -1));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "emblem-system-symbolic", zh ? "设置" : "Settings", "badge-slate", G_CALLBACK (on_open_settings_cb), dash, -1));
 
   dock_glass = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_DOCK, dock_inner);
   gtk_widget_set_vexpand (dock_wrap, FALSE);

@@ -159,17 +159,17 @@ window.ha-overlay-window {
   background: rgba(255, 255, 255, 0.26);
 }
 
-/* HomeView-Pro8 Colored App Shortcuts & Glass Dock */
+/* Liquid Glass App Shortcuts & Concentric Dock */
 .hv-shortcut-btn {
   background: transparent;
   border: none;
+  box-shadow: none;
   padding: 4px;
+  color: #ffffff;
 }
 
-.hv-shortcut-badge {
-  border-radius: 16px;
+.ha-glass-icon {
   color: #ffffff;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.24);
 }
 
 .hv-shortcut-label {
@@ -184,8 +184,11 @@ window.ha-overlay-window {
 }
 
 .hv-dock-btn {
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  min-width: 56px;
+  min-height: 56px;
   color: #ffffff;
   padding: 0;
 }

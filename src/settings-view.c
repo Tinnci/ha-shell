@@ -1,6 +1,7 @@
 #include "settings-view.h"
 
 #include "glass-card.h"
+#include "glass-icon.h"
 #include "ha-agent-client.h"
 #include "ha-i18n.h"
 
@@ -369,19 +370,16 @@ static GtkWidget *
 make_sidebar_row (const char *icon_name, const char *title, const char *badge_cls)
 {
   GtkWidget *row_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-  GtkWidget *badge = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *ic = gtk_image_new_from_icon_name (icon_name);
+  GtkWidget *badge = ha_glass_icon_new (NULL,
+                                        NULL,
+                                        icon_name,
+                                        ha_glass_tint_from_class (badge_cls),
+                                        28,
+                                        15,
+                                        HA_RADIUS_ICON_XS);
   GtkWidget *lbl = gtk_label_new (title);
 
   gtk_widget_add_css_class (row_box, "hv-settings-nav-row");
-  gtk_widget_add_css_class (badge, "hv-settings-badge");
-  gtk_widget_add_css_class (badge, badge_cls);
-  gtk_widget_set_size_request (badge, 28, 28);
-  gtk_widget_set_halign (ic, GTK_ALIGN_CENTER);
-  gtk_widget_set_hexpand (ic, TRUE);
-  gtk_image_set_pixel_size (GTK_IMAGE (ic), 16);
-  gtk_box_append (GTK_BOX (badge), ic);
-
   gtk_label_set_xalign (GTK_LABEL (lbl), 0.0f);
   gtk_box_append (GTK_BOX (row_box), badge);
   gtk_box_append (GTK_BOX (row_box), lbl);

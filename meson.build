@@ -67,6 +67,7 @@ shell_sources = [
   'src/dbus-compat.c',
   'src/wallpaper.c',
   'src/glass-card.c',
+  'src/glass-icon.c',
   'src/settings-view.c',
   'src/sys-status.c',
   'src/power-key.c',

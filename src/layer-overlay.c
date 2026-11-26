@@ -1,5 +1,7 @@
 #include "layer-overlay.h"
 
+#include "glass-card.h"
+#include "glass-icon.h"
 #include "ha-agent-client.h"
 #include "ha-dashboard-model.h"
 #include "ha-i18n.h"
@@ -441,9 +443,13 @@ populate_apps_grid (HaLayerOverlay *overlay)
     gtk_widget_set_halign (box, GTK_ALIGN_CENTER);
 
     icon = g_app_info_get_icon (info);
-    img = icon != NULL ? gtk_image_new_from_gicon (icon)
-                       : gtk_image_new_from_icon_name ("application-x-executable-symbolic");
-    gtk_image_set_pixel_size (GTK_IMAGE (img), 36);
+    img = ha_glass_icon_new_from_gicon (NULL,
+                                        NULL,
+                                        icon,
+                                        HA_GLASS_TINT_CLEAR,
+                                        56,
+                                        34,
+                                        HA_RADIUS_ICON_DOCK);
 
     lbl = gtk_label_new (g_app_info_get_display_name (info));
     gtk_label_set_ellipsize (GTK_LABEL (lbl), PANGO_ELLIPSIZE_END);

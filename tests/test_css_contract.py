@@ -45,12 +45,18 @@ assert "pkgname=ha-shell" in apkbuild
 assert "gtk4-layer-shell-dev" in apkbuild
 assert re.search(r"abuild-meson\s+\.\s+output", apkbuild)
 
-# Concentric corner-radius contract (R_outer 28 - padding 12 = R_inner 16)
+# Concentric squircle corner-radius & Liquid Glass icon contract
 assert re.search(r"\.hv-dock-inner\s*\{[^}]*padding:\s*12px;", css, re.DOTALL)
-assert re.search(r"\.hv-dock-btn\s*\{[^}]*border-radius:\s*16px;", css, re.DOTALL)
+assert re.search(r"\.hv-dock-btn\s*\{[^}]*background:\s*transparent;", css, re.DOTALL)
 glass_h = (ROOT / "src" / "glass-card.h").read_text(encoding="utf-8")
-assert "HA_RADIUS_DOCK      28.0" in glass_h
+assert "HA_RADIUS_DOCK          22.0" in glass_h
+assert "HA_RADIUS_ICON_SHORTCUT 14.0" in glass_h
+assert "HA_RADIUS_ICON_DOCK     12.0" in glass_h
 assert "ha_cairo_smooth_rounded_rect" in glass_h
+glass_icon_c = (ROOT / "src" / "glass-icon.c").read_text(encoding="utf-8")
+assert "ha_cairo_smooth_rounded_rect" in glass_icon_c
+dash_src = (ROOT / "src" / "layer-dashboard.c").read_text(encoding="utf-8")
+assert "ha_glass_icon_new" in dash_src
 
 # Layer-shell exclusive zone contract:
 # - topbar reserves its height so normal Wayland apps never sit under the status bar

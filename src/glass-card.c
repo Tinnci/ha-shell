@@ -127,14 +127,23 @@ on_glass_draw (GtkDrawingArea *area,
   cairo_pattern_destroy (wash);
   cairo_restore (cr);
 
-  /* Crisp outer glass border + top specular glint */
+  /* Crisp directional Liquid Glass outer rim + top specular glint */
   ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, ctx->radius);
-  if (is_pending)
+  if (is_pending) {
     cairo_set_source_rgba (cr, 0.53, 0.80, 1.0, 0.88);
-  else if (is_active)
+  } else if (is_active) {
     cairo_set_source_rgba (cr, 0.48, 0.86, 0.84, 0.78);
-  else
-    cairo_set_source_rgba (cr, 0.91, 0.95, 1.0, is_unavail ? 0.18 : (night_glass ? 0.26 : 0.36));
+  } else if (is_unavail) {
+    cairo_set_source_rgba (cr, 0.91, 0.95, 1.0, 0.18);
+  } else {
+    cairo_pattern_t *rim = cairo_pattern_create_linear (0.0, 0.0, w, h);
+    double s = night_glass ? 0.72 : 1.0;
+    cairo_pattern_add_color_stop_rgba (rim, 0.0, 0.96, 0.98, 1.0, 0.60 * s);
+    cairo_pattern_add_color_stop_rgba (rim, 0.48, 0.88, 0.94, 1.0, 0.15 * s);
+    cairo_pattern_add_color_stop_rgba (rim, 1.0, 0.94, 0.97, 1.0, 0.36 * s);
+    cairo_set_source (cr, rim);
+    cairo_pattern_destroy (rim);
+  }
   cairo_set_line_width (cr, (is_active || is_pending) ? 1.5 : 1.0);
   cairo_stroke (cr);
 
