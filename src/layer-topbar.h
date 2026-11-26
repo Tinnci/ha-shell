@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sys-status.h"
+
 #include <gtk/gtk.h>
 
 typedef struct _HaLayerTopbar HaLayerTopbar;
@@ -27,3 +29,6 @@ void ha_layer_topbar_update_status (HaLayerTopbar *topbar,
                                     const char    *ha_text,
                                     const char    *voice_text,
                                     gboolean       voice_active);
+
+void ha_layer_topbar_update_sys (HaLayerTopbar     *topbar,
+                                 const HaSysStatus *sys);

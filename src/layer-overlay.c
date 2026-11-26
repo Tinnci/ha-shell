@@ -1,6 +1,7 @@
 #include "layer-overlay.h"
 
 #include "ha-agent-client.h"
+#include "ha-dashboard-model.h"
 #include "ha-i18n.h"
 #include "settings-view.h"
 
@@ -19,6 +20,16 @@ struct _HaLayerOverlay {
   GtkLabel *voice_summary;
   GtkLabel *voice_detail;
   GtkFlowBox *apps_grid;
+
+  /* Device detail sheet */
+  GtkImage *device_icon;
+  GtkLabel *device_title;
+  GtkLabel *device_kind;
+  GtkLabel *device_value;
+  GtkLabel *device_detail;
+  GtkWidget *device_actions_box;
+  HaOverlayActionCallback on_refresh;
+  gpointer refresh_user_data;
 
   /* Standby Clock Face */
   GtkWidget *standby_bg;
@@ -200,7 +211,7 @@ on_sleep_clicked (GtkButton *button, HaLayerOverlay *overlay)
   if (overlay->dbus_compat != NULL)
     ha_dbus_compat_lock (overlay->dbus_compat);
   ha_agent_client_post_path_async (G_OBJECT (overlay->window),
-                                   "/display/sleep",
+                                   "/display/off",
                                    overlay->cancellable,
                                    on_agent_done,
                                    NULL);
@@ -432,6 +443,82 @@ build_apps_page (HaLayerOverlay *overlay)
   return box;
 }
 
+static void
+on_device_action_done (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  HaLayerOverlay *overlay = user_data;
+  g_autoptr (GError) error = NULL;
+  if (!ha_agent_client_post_path_finish (source, result, &error) &&
+      !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+    g_warning ("ha-shell device sheet action failed: %s", error->message);
+    return;
+  }
+  if (overlay != NULL && overlay->on_refresh != NULL)
+    overlay->on_refresh (overlay->refresh_user_data);
+}
+
+static void
+on_device_action_clicked (GtkButton *button, HaLayerOverlay *overlay)
+{
+  const char *payload = g_object_get_data (G_OBJECT (button), "ha-action-payload");
+  if (payload == NULL)
+    return;
+  ha_agent_client_post_json_async (G_OBJECT (button),
+                                   "/dashboard/action",
+                                   payload,
+                                   overlay->cancellable,
+                                   on_device_action_done,
+                                   overlay);
+}
+
+static GtkWidget *
+build_device_page (HaLayerOverlay *overlay)
+{
+  gboolean zh = ha_i18n_language_is_zh ();
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 16);
+  GtkWidget *hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkWidget *title_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkWidget *close_btn = gtk_button_new_from_icon_name ("window-close-symbolic");
+  GtkWidget *hero = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+
+  overlay->device_icon = GTK_IMAGE (gtk_image_new_from_icon_name ("kukui-sensor-symbolic"));
+  gtk_image_set_pixel_size (overlay->device_icon, 28);
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->device_icon), "ha-device-sheet-icon");
+  overlay->device_title = GTK_LABEL (gtk_label_new (zh ? "设备详情" : "Device"));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->device_title), "ha-overlay-title");
+  gtk_label_set_xalign (overlay->device_title, 0.0f);
+  overlay->device_kind = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->device_kind), "bento-card-caption");
+  gtk_label_set_xalign (overlay->device_kind, 0.0f);
+
+  gtk_widget_set_hexpand (title_box, TRUE);
+  gtk_box_append (GTK_BOX (title_box), GTK_WIDGET (overlay->device_icon));
+  gtk_box_append (GTK_BOX (title_box), GTK_WIDGET (overlay->device_title));
+
+  gtk_widget_add_css_class (close_btn, "ha-pill-button");
+  g_signal_connect (close_btn, "clicked", G_CALLBACK (on_close_clicked), overlay);
+  gtk_box_append (GTK_BOX (hdr), title_box);
+  gtk_box_append (GTK_BOX (hdr), GTK_WIDGET (overlay->device_kind));
+  gtk_box_append (GTK_BOX (hdr), close_btn);
+
+  overlay->device_value = GTK_LABEL (gtk_label_new ("--"));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->device_value), "ha-device-sheet-value");
+  gtk_label_set_xalign (overlay->device_value, 0.0f);
+  overlay->device_detail = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->device_detail), "bento-card-meta");
+  gtk_label_set_xalign (overlay->device_detail, 0.0f);
+  gtk_label_set_wrap (overlay->device_detail, TRUE);
+  gtk_box_append (GTK_BOX (hero), GTK_WIDGET (overlay->device_value));
+  gtk_box_append (GTK_BOX (hero), GTK_WIDGET (overlay->device_detail));
+
+  overlay->device_actions_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
+
+  gtk_box_append (GTK_BOX (box), hdr);
+  gtk_box_append (GTK_BOX (box), hero);
+  gtk_box_append (GTK_BOX (box), overlay->device_actions_box);
+  return box;
+}
+
 static GtkWidget *
 build_standby_mode (HaLayerOverlay *overlay)
 {
@@ -557,6 +644,7 @@ ha_layer_overlay_new (GtkApplication *app,
   gtk_stack_add_named (overlay->sheet_stack, build_controls_page (overlay), "controls");
   gtk_stack_add_named (overlay->sheet_stack, build_voice_page (overlay), "voice");
   gtk_stack_add_named (overlay->sheet_stack, build_apps_page (overlay), "apps");
+  gtk_stack_add_named (overlay->sheet_stack, build_device_page (overlay), "device");
 
   overlay->settings_view = ha_settings_view_new (wallpaper, dbus_compat,
                                                  on_settings_close,
@@ -634,6 +722,8 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
       } else if (mode == HA_OVERLAY_MODE_APPS) {
         populate_apps_grid (overlay);
         gtk_stack_set_visible_child_name (overlay->sheet_stack, "apps");
+      } else if (mode == HA_OVERLAY_MODE_DEVICE) {
+        gtk_stack_set_visible_child_name (overlay->sheet_stack, "device");
       }
     }
   }
@@ -647,11 +737,106 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
 }
 
 void
+ha_layer_overlay_set_refresh_callback (HaLayerOverlay         *overlay,
+                                       HaOverlayActionCallback callback,
+                                       gpointer                user_data)
+{
+  g_return_if_fail (overlay != NULL);
+  overlay->on_refresh = callback;
+  overlay->refresh_user_data = user_data;
+}
+
+void
 ha_layer_overlay_show_settings_page (HaLayerOverlay *overlay, const char *page_name)
 {
   g_return_if_fail (overlay != NULL);
   ha_settings_view_select_page (overlay->settings_view, page_name);
   ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_SETTINGS);
+}
+
+void
+ha_layer_overlay_show_device_card (HaLayerOverlay *overlay, JsonObject *card)
+{
+  const char *card_id;
+  const char *title;
+  const char *icon;
+  const char *kind;
+  const char *value;
+  const char *detail;
+  JsonArray *actions;
+  GtkWidget *child;
+
+  g_return_if_fail (overlay != NULL && card != NULL);
+
+  card_id = ha_dashboard_string (card, "id");
+  title = ha_dashboard_string (card, "title");
+  icon = ha_dashboard_string (card, "icon");
+  kind = ha_dashboard_string (card, "kind");
+  value = ha_dashboard_string (card, "value");
+  detail = ha_dashboard_string (card, "detail");
+  actions = ha_dashboard_array (card, "actions");
+
+  gtk_image_set_from_icon_name (overlay->device_icon, icon && *icon ? icon : "kukui-sensor-symbolic");
+  gtk_label_set_text (overlay->device_title, title && *title ? title : "Device");
+  gtk_label_set_text (overlay->device_kind, kind && *kind ? kind : "");
+  gtk_label_set_text (overlay->device_value, value && *value ? value : "--");
+  gtk_label_set_text (overlay->device_detail, detail && *detail ? detail : "");
+
+  while ((child = gtk_widget_get_first_child (overlay->device_actions_box)) != NULL)
+    gtk_box_remove (GTK_BOX (overlay->device_actions_box), child);
+
+  if (actions != NULL && card_id != NULL) {
+    guint n = json_array_get_length (actions);
+    GtkWidget *row = NULL;
+    for (guint i = 0; i < n && i < 8; i++) {
+      JsonNode *node = json_array_get_element (actions, i);
+      JsonObject *act;
+      const char *act_id;
+      const char *act_label;
+      GtkWidget *btn;
+      g_autoptr (JsonBuilder) b = NULL;
+      g_autoptr (JsonNode) root = NULL;
+      char *payload;
+
+      if (!JSON_NODE_HOLDS_OBJECT (node))
+        continue;
+      act = json_node_get_object (node);
+      act_id = ha_dashboard_string (act, "id");
+      act_label = ha_dashboard_string (act, "label");
+      if (act_id == NULL)
+        continue;
+      if (act_label == NULL || *act_label == '\0')
+        act_label = act_id;
+
+      if (row == NULL || (i % 2) == 0) {
+        row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+        gtk_box_set_homogeneous (GTK_BOX (row), TRUE);
+        gtk_box_append (GTK_BOX (overlay->device_actions_box), row);
+      }
+
+      b = json_builder_new ();
+      json_builder_begin_object (b);
+      json_builder_set_member_name (b, "card");
+      json_builder_add_string_value (b, card_id);
+      json_builder_set_member_name (b, "action");
+      json_builder_add_string_value (b, act_id);
+      json_builder_end_object (b);
+      root = json_builder_get_root (b);
+      payload = json_to_string (root, FALSE);
+
+      btn = gtk_button_new_with_label (act_label);
+      gtk_widget_add_css_class (btn, "bento-action-btn");
+      gtk_widget_add_css_class (btn, "ha-device-sheet-btn");
+      if (ha_dashboard_bool (act, "active"))
+        gtk_widget_add_css_class (btn, "active");
+      gtk_widget_set_hexpand (btn, TRUE);
+      g_object_set_data_full (G_OBJECT (btn), "ha-action-payload", payload, g_free);
+      g_signal_connect (btn, "clicked", G_CALLBACK (on_device_action_clicked), overlay);
+      gtk_box_append (GTK_BOX (row), btn);
+    }
+  }
+
+  ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_DEVICE);
 }
 
 void

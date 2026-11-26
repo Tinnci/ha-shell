@@ -4,6 +4,7 @@
 #include "wallpaper.h"
 
 #include <adwaita.h>
+#include <json-glib/json-glib.h>
 
 typedef struct _HaLayerDashboard HaLayerDashboard;
 
@@ -14,6 +15,7 @@ typedef void (*HaDashboardSummaryCallback) (gboolean    ha_live,
                                             gpointer    user_data);
 
 typedef void (*HaDashboardOverlayAction) (gpointer user_data);
+typedef void (*HaDashboardDeviceCallback) (JsonObject *card, gpointer user_data);
 
 HaLayerDashboard *ha_layer_dashboard_new (GtkApplication             *app,
                                           gboolean                    windowed,
@@ -37,3 +39,9 @@ void ha_layer_dashboard_update_diagnostics (HaLayerDashboard  *dashboard,
                                             const HaStatusModel *model);
 void ha_layer_dashboard_scroll_home (HaLayerDashboard *dashboard);
 void ha_layer_dashboard_scroll_to_page (HaLayerDashboard *dashboard, guint page_index);
+void ha_layer_dashboard_set_device_callback (HaLayerDashboard          *dashboard,
+                                             HaDashboardDeviceCallback  callback,
+                                             gpointer                   user_data);
+void ha_layer_dashboard_set_activity_callback (HaLayerDashboard         *dashboard,
+                                               HaDashboardOverlayAction  callback,
+                                               gpointer                  user_data);

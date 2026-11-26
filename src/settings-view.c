@@ -18,6 +18,8 @@ struct _HaSettingsView {
   GtkLabel *bright_val;
   AdwSwitchRow *night_glass_row;
   GtkDropDown *standby_dropdown;
+  GtkDropDown *standby_timeout_dropdown;
+  GtkDropDown *photo_rotate_dropdown;
 
   /* Wallpaper studio */
   GtkDrawingArea *mini_preview;
@@ -46,6 +48,19 @@ static const char *PAGE_NAMES[] = {
   "ha",
   "about",
 };
+
+static const int STANDBY_TIMEOUT_VALUES[] = { 0, 120, 300, 600 };
+static const int PHOTO_ROTATE_VALUES[] = { 0, 60, 300, 900 };
+
+static guint
+find_int_option (const int *vals, guint len, int target, guint fallback)
+{
+  for (guint i = 0; i < len; i++) {
+    if (vals[i] == target)
+      return i;
+  }
+  return fallback;
+}
 
 static void
 on_agent_done (GObject *source, GAsyncResult *result, gpointer user_data)
@@ -138,6 +153,32 @@ on_standby_style_changed (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
 }
 
 static void
+on_standby_timeout_changed (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
+{
+  guint sel;
+  (void) pspec;
+  if (s->syncing || s->wallpaper == NULL)
+    return;
+  sel = gtk_drop_down_get_selected (GTK_DROP_DOWN (obj));
+  sel = MIN (sel, (guint) G_N_ELEMENTS (STANDBY_TIMEOUT_VALUES) - 1);
+  ha_wallpaper_set_standby_timeout_s (s->wallpaper, STANDBY_TIMEOUT_VALUES[sel]);
+  ha_wallpaper_save_prefs (s->wallpaper);
+}
+
+static void
+on_photo_rotate_changed (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
+{
+  guint sel;
+  (void) pspec;
+  if (s->syncing || s->wallpaper == NULL)
+    return;
+  sel = gtk_drop_down_get_selected (GTK_DROP_DOWN (obj));
+  sel = MIN (sel, (guint) G_N_ELEMENTS (PHOTO_ROTATE_VALUES) - 1);
+  ha_wallpaper_set_photo_rotate_s (s->wallpaper, PHOTO_ROTATE_VALUES[sel]);
+  ha_wallpaper_save_prefs (s->wallpaper);
+}
+
+static void
 on_night_audio_clicked (GtkButton *btn, HaSettingsView *s)
 {
   (void) btn;
@@ -150,7 +191,7 @@ on_sleep_clicked (GtkButton *btn, HaSettingsView *s)
   (void) btn;
   if (s->dbus_compat != NULL)
     ha_dbus_compat_lock (s->dbus_compat);
-  post_endpoint (s, "/display/sleep");
+  post_endpoint (s, "/display/off");
 }
 
 static void
@@ -261,6 +302,14 @@ on_rescan_photos_clicked (GtkButton *btn, HaSettingsView *s)
 {
   (void) btn;
   refresh_photos_list (s);
+}
+
+static void
+on_next_photo_clicked (GtkButton *btn, HaSettingsView *s)
+{
+  (void) btn;
+  if (s->wallpaper != NULL && ha_wallpaper_next_photo (s->wallpaper))
+    ha_wallpaper_save_prefs (s->wallpaper);
 }
 
 static void
@@ -472,6 +521,15 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_action_row_add_suffix (ADW_ACTION_ROW (r_style), GTK_WIDGET (s->standby_dropdown));
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), r_style);
 
+    const char *timeouts[] = { zh ? "永不" : "Off", zh ? "2 分钟" : "2 min", zh ? "5 分钟" : "5 min", zh ? "10 分钟" : "10 min", NULL };
+    GtkWidget *r_timeout = adw_action_row_new ();
+    s->standby_timeout_dropdown = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (timeouts));
+    gtk_widget_set_valign (GTK_WIDGET (s->standby_timeout_dropdown), GTK_ALIGN_CENTER);
+    g_signal_connect (s->standby_timeout_dropdown, "notify::selected", G_CALLBACK (on_standby_timeout_changed), s);
+    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (r_timeout), zh ? "无操作自动待机" : "Auto-Standby Timeout");
+    adw_action_row_add_suffix (ADW_ACTION_ROW (r_timeout), GTK_WIDGET (s->standby_timeout_dropdown));
+    adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), r_timeout);
+
     GtkWidget *btn_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
     GtkWidget *btn_sb = gtk_button_new_with_label (zh ? "预览待机表盘" : "Preview Standby");
     GtkWidget *btn_sl = gtk_button_new_with_label (zh ? "立即息屏" : "Sleep Display");
@@ -527,11 +585,26 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
 
     GtkWidget *ph_hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
     GtkWidget *rescan = gtk_button_new_with_label (zh ? "扫描本地相册" : "Rescan Photos");
+    GtkWidget *next_btn = gtk_button_new_with_label (zh ? "下一张" : "Next Photo");
+    const char *rotates[] = { zh ? "关闭轮换" : "Off", zh ? "每 1 分钟" : "1 min", zh ? "每 5 分钟" : "5 min", zh ? "每 15 分钟" : "15 min", NULL };
+    GtkWidget *rot_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *rot_lbl = gtk_label_new (zh ? "相册自动轮换" : "Photo Rotation");
     gtk_widget_add_css_class (rescan, "ha-pill-button");
+    gtk_widget_add_css_class (next_btn, "ha-pill-button");
     g_signal_connect (rescan, "clicked", G_CALLBACK (on_rescan_photos_clicked), s);
+    g_signal_connect (next_btn, "clicked", G_CALLBACK (on_next_photo_clicked), s);
     gtk_box_append (GTK_BOX (ph_hdr), gtk_label_new ("~/Pictures/HomeView"));
     gtk_box_append (GTK_BOX (ph_hdr), rescan);
+    gtk_box_append (GTK_BOX (ph_hdr), next_btn);
     gtk_box_append (GTK_BOX (box), ph_hdr);
+
+    gtk_widget_set_hexpand (rot_lbl, TRUE);
+    gtk_label_set_xalign (GTK_LABEL (rot_lbl), 0.0f);
+    s->photo_rotate_dropdown = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (rotates));
+    g_signal_connect (s->photo_rotate_dropdown, "notify::selected", G_CALLBACK (on_photo_rotate_changed), s);
+    gtk_box_append (GTK_BOX (rot_row), rot_lbl);
+    gtk_box_append (GTK_BOX (rot_row), GTK_WIDGET (s->photo_rotate_dropdown));
+    gtk_box_append (GTK_BOX (box), rot_row);
 
     s->photos_flow = gtk_flow_box_new ();
     gtk_flow_box_set_selection_mode (GTK_FLOW_BOX (s->photos_flow), GTK_SELECTION_NONE);
@@ -589,7 +662,7 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_preferences_group_set_title (ADW_PREFERENCES_GROUP (grp), zh ? "系统与关于" : "System & About");
 
     GtkWidget *r_ver = adw_action_row_new ();
-    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (r_ver), "ha-shell 0.2.0");
+    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (r_ver), "ha-shell 0.3.0");
     adw_action_row_set_subtitle (ADW_ACTION_ROW (r_ver), "Inspired by x08A-HomeView-Pro8 · Native GTK4 + libadwaita + gtk4-layer-shell");
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), r_ver);
 
@@ -609,6 +682,16 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     s->syncing = TRUE;
     adw_switch_row_set_active (s->night_glass_row, ha_wallpaper_get_night_glass (s->wallpaper));
     gtk_drop_down_set_selected (s->standby_dropdown, (guint) ha_wallpaper_get_standby_style (s->wallpaper));
+    gtk_drop_down_set_selected (s->standby_timeout_dropdown,
+                                find_int_option (STANDBY_TIMEOUT_VALUES,
+                                                 G_N_ELEMENTS (STANDBY_TIMEOUT_VALUES),
+                                                 ha_wallpaper_get_standby_timeout_s (s->wallpaper),
+                                                 2));
+    gtk_drop_down_set_selected (s->photo_rotate_dropdown,
+                                find_int_option (PHOTO_ROTATE_VALUES,
+                                                 G_N_ELEMENTS (PHOTO_ROTATE_VALUES),
+                                                 ha_wallpaper_get_photo_rotate_s (s->wallpaper),
+                                                 2));
     gtk_range_set_value (GTK_RANGE (s->hue_scale), ha_wallpaper_get_hue (s->wallpaper));
     gtk_range_set_value (GTK_RANGE (s->light_scale), ha_wallpaper_get_lightness (s->wallpaper));
     s->syncing = FALSE;

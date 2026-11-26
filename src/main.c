@@ -9,7 +9,7 @@
 #include <string.h>
 
 #ifndef HA_SHELL_VERSION
-#define HA_SHELL_VERSION "0.2.0"
+#define HA_SHELL_VERSION "0.3.0"
 #endif
 
 static int

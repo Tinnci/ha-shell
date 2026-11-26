@@ -13,6 +13,10 @@ struct _HaLayerTopbar {
   GtkLabel *ha_label;
   GtkWidget *voice_button;
   GtkLabel *voice_label;
+  GtkWidget *wifi_icon;
+  GtkLabel *wifi_label;
+  GtkWidget *batt_icon;
+  GtkLabel *batt_label;
   HaTopbarActionFunc on_control_center;
   HaTopbarActionFunc on_voice_clicked;
   HaTopbarActionFunc on_settings_clicked;
@@ -52,7 +56,7 @@ ha_layer_topbar_new (GtkApplication     *app,
                      gpointer            user_data)
 {
   HaLayerTopbar *topbar = g_new0 (HaLayerTopbar, 1);
-  GtkWidget *bar, *left_box, *right_box, *ha_pill, *ha_box, *weather_pill, *cc_btn, *set_btn;
+  GtkWidget *bar, *left_box, *right_box, *ha_pill, *ha_box, *weather_pill, *sys_pill, *cc_btn, *set_btn;
   gboolean zh = ha_i18n_language_is_zh ();
 
   topbar->on_control_center = on_control_center;
@@ -123,6 +127,21 @@ ha_layer_topbar_new (GtkApplication     *app,
   gtk_widget_add_css_class (cc_btn, "ha-pill-button");
   g_signal_connect (cc_btn, "clicked", G_CALLBACK (on_cc_button_clicked), topbar);
   gtk_box_append (GTK_BOX (right_box), cc_btn);
+
+  sys_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+  gtk_widget_add_css_class (sys_pill, "ha-status-pill");
+  gtk_widget_add_css_class (sys_pill, "ha-sys-pill");
+  topbar->wifi_icon = gtk_image_new_from_icon_name ("network-wireless-offline-symbolic");
+  gtk_image_set_pixel_size (GTK_IMAGE (topbar->wifi_icon), 14);
+  topbar->wifi_label = GTK_LABEL (gtk_label_new ("--"));
+  topbar->batt_icon = gtk_image_new_from_icon_name ("battery-full-symbolic");
+  gtk_image_set_pixel_size (GTK_IMAGE (topbar->batt_icon), 14);
+  topbar->batt_label = GTK_LABEL (gtk_label_new ("--%"));
+  gtk_box_append (GTK_BOX (sys_pill), topbar->wifi_icon);
+  gtk_box_append (GTK_BOX (sys_pill), GTK_WIDGET (topbar->wifi_label));
+  gtk_box_append (GTK_BOX (sys_pill), topbar->batt_icon);
+  gtk_box_append (GTK_BOX (sys_pill), GTK_WIDGET (topbar->batt_label));
+  gtk_box_append (GTK_BOX (right_box), sys_pill);
 
   set_btn = gtk_button_new_from_icon_name ("emblem-system-symbolic");
   gtk_widget_add_css_class (set_btn, "ha-pill-button");
@@ -195,4 +214,34 @@ ha_layer_topbar_update_status (HaLayerTopbar *topbar,
     gtk_widget_add_css_class (topbar->voice_button, "active");
   else
     gtk_widget_remove_css_class (topbar->voice_button, "active");
+}
+
+void
+ha_layer_topbar_update_sys (HaLayerTopbar     *topbar,
+                            const HaSysStatus *sys)
+{
+  g_autofree char *wifi_txt = NULL;
+  g_autofree char *batt_txt = NULL;
+
+  g_return_if_fail (topbar != NULL);
+  if (sys == NULL)
+    return;
+
+  gtk_image_set_from_icon_name (GTK_IMAGE (topbar->wifi_icon),
+                                ha_sys_status_wifi_icon (sys));
+  if (sys->wifi_connected && sys->wifi_percent >= 0)
+    wifi_txt = g_strdup_printf ("%d%%", sys->wifi_percent);
+  else if (sys->wifi_connected)
+    wifi_txt = g_strdup ("Wi-Fi");
+  else
+    wifi_txt = g_strdup (ha_i18n_language_is_zh () ? "离线" : "Off");
+  gtk_label_set_text (topbar->wifi_label, wifi_txt);
+
+  gtk_image_set_from_icon_name (GTK_IMAGE (topbar->batt_icon),
+                                ha_sys_status_battery_icon (sys));
+  if (sys->has_battery && sys->battery_percent >= 0)
+    batt_txt = g_strdup_printf ("%s%d%%", sys->charging ? "⚡" : "", sys->battery_percent);
+  else
+    batt_txt = g_strdup ("AC");
+  gtk_label_set_text (topbar->batt_label, batt_txt);
 }

@@ -1,6 +1,7 @@
 #include "shell-app.h"
 
 #include "dbus-compat.h"
+#include "ha-agent-client.h"
 #include "ha-i18n.h"
 #include "ha-lockscreen-clock.h"
 #include "ha-status-model.h"
@@ -9,6 +10,8 @@
 #include "layer-dashboard.h"
 #include "layer-overlay.h"
 #include "layer-topbar.h"
+#include "power-key.h"
+#include "sys-status.h"
 #include "wallpaper.h"
 
 #ifndef HA_SHELL_DATADIR
@@ -24,7 +27,15 @@ struct _HaShellApp {
   HaLayerTopbar *topbar;
   HaLayerDashboard *dashboard;
   HaLayerOverlay *overlay;
+  HaPowerKey *power_key;
+  GCancellable *cancellable;
   guint clock_source_id;
+  guint sys_source_id;
+  guint rotate_source_id;
+  guint idle_check_id;
+  guint wp_listener_id;
+  int rotate_interval_s;
+  gint64 last_activity_us;
   gboolean windowed;
   gboolean ha_live;
   char *weather_summary;
@@ -72,6 +83,175 @@ load_theme_and_icons (void)
       return;
     }
   }
+}
+
+static void
+note_user_activity (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  shell->last_activity_us = g_get_monotonic_time ();
+}
+
+static void
+on_shell_agent_done (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  g_autoptr (GError) error = NULL;
+  (void) user_data;
+  if (!ha_agent_client_post_path_finish (source, result, &error) &&
+      !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+    g_warning ("ha-shell agent request failed: %s", error->message);
+  }
+}
+
+static gboolean
+update_sys_tick (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  HaSysStatus st = { 0 };
+  if (shell->topbar != NULL) {
+    ha_sys_status_read (&st);
+    ha_layer_topbar_update_sys (shell->topbar, &st);
+    ha_sys_status_clear (&st);
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+on_photo_rotate_tick (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell->wallpaper != NULL &&
+      ha_wallpaper_get_preset (shell->wallpaper) == HA_WALLPAPER_PRESET_PHOTO &&
+      ha_wallpaper_get_photo_rotate_s (shell->wallpaper) > 0) {
+    ha_wallpaper_next_photo (shell->wallpaper);
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+sync_photo_rotate_timer (HaShellApp *shell)
+{
+  int sec = shell->wallpaper != NULL ? ha_wallpaper_get_photo_rotate_s (shell->wallpaper) : 0;
+  if (sec == shell->rotate_interval_s && (sec == 0 || shell->rotate_source_id != 0))
+    return;
+  shell->rotate_interval_s = sec;
+  g_clear_handle_id (&shell->rotate_source_id, g_source_remove);
+  if (sec > 0)
+    shell->rotate_source_id = g_timeout_add_seconds ((guint) sec, on_photo_rotate_tick, shell);
+}
+
+static void
+on_wallpaper_prefs_changed (HaWallpaper *wp, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  (void) wp;
+  sync_photo_rotate_timer (shell);
+}
+
+static gboolean
+on_idle_check_tick (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  int timeout_s;
+  gint64 elapsed_us;
+
+  if (shell->wallpaper == NULL || shell->overlay == NULL || shell->dbus_compat == NULL)
+    return G_SOURCE_CONTINUE;
+
+  timeout_s = ha_wallpaper_get_standby_timeout_s (shell->wallpaper);
+  if (timeout_s <= 0)
+    return G_SOURCE_CONTINUE;
+
+  if (ha_layer_overlay_get_mode (shell->overlay) != HA_OVERLAY_MODE_NONE)
+    return G_SOURCE_CONTINUE;
+
+  elapsed_us = g_get_monotonic_time () - shell->last_activity_us;
+  if (elapsed_us >= (gint64) timeout_s * G_USEC_PER_SEC)
+    ha_dbus_compat_set_screensaver_active (shell->dbus_compat, TRUE);
+
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+on_power_key_event (HaPowerKeyEvent event, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  HaOverlayMode mode = ha_layer_overlay_get_mode (shell->overlay);
+
+  shell->last_activity_us = g_get_monotonic_time ();
+
+  if (event == HA_POWER_KEY_EVENT_DOUBLE) {
+    if (shell->dbus_compat != NULL)
+      ha_dbus_compat_lock (shell->dbus_compat);
+    ha_agent_client_post_path_async (G_OBJECT (shell->app),
+                                     "/display/off",
+                                     shell->cancellable,
+                                     on_shell_agent_done,
+                                     NULL);
+    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_STANDBY);
+    return;
+  }
+
+  if (mode == HA_OVERLAY_MODE_STANDBY) {
+    ha_agent_client_post_path_async (G_OBJECT (shell->app),
+                                     "/display/wake",
+                                     shell->cancellable,
+                                     on_shell_agent_done,
+                                     NULL);
+    if (shell->dbus_compat != NULL)
+      ha_dbus_compat_set_screensaver_active (shell->dbus_compat, FALSE);
+  } else if (mode != HA_OVERLAY_MODE_NONE) {
+    ha_layer_overlay_hide (shell->overlay);
+  } else if (shell->dbus_compat != NULL) {
+    ha_dbus_compat_set_screensaver_active (shell->dbus_compat, TRUE);
+  }
+}
+
+static gboolean
+on_gdk_key_pressed (GtkEventControllerKey *ctrl,
+                    guint                  keyval,
+                    guint                  keycode,
+                    GdkModifierType        state,
+                    gpointer               user_data)
+{
+  HaShellApp *shell = user_data;
+  (void) ctrl;
+  (void) keycode;
+  (void) state;
+  if (keyval == GDK_KEY_PowerOff && shell->power_key != NULL) {
+    ha_power_key_feed_press (shell->power_key);
+    return GDK_EVENT_STOP;
+  }
+  return GDK_EVENT_PROPAGATE;
+}
+
+static void
+attach_power_key_controller (GtkWidget *widget, HaShellApp *shell)
+{
+  GtkEventController *key;
+  if (widget == NULL)
+    return;
+  key = gtk_event_controller_key_new ();
+  gtk_event_controller_set_propagation_phase (key, GTK_PHASE_CAPTURE);
+  g_signal_connect (key, "key-pressed", G_CALLBACK (on_gdk_key_pressed), shell);
+  gtk_widget_add_controller (widget, key);
+}
+
+static void
+on_open_device_detail (JsonObject *card, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  note_user_activity (shell);
+  if (shell->overlay != NULL && card != NULL)
+    ha_layer_overlay_show_device_card (shell->overlay, card);
+}
+
+static void
+on_overlay_refresh_dashboard (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell->dashboard != NULL)
+    ha_layer_dashboard_refresh (shell->dashboard);
 }
 
 static gboolean
@@ -154,8 +334,10 @@ on_screensaver_changed (gboolean active, gpointer user_data)
     return;
   if (active) {
     ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_STANDBY);
-  } else if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_STANDBY) {
-    ha_layer_overlay_hide (shell->overlay);
+  } else {
+    shell->last_activity_us = g_get_monotonic_time ();
+    if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_STANDBY)
+      ha_layer_overlay_hide (shell->overlay);
   }
 }
 
@@ -261,8 +443,12 @@ on_app_activate (GApplication *gapp, gpointer user_data)
 
   load_theme_and_icons ();
 
+  shell->cancellable = g_cancellable_new ();
+  shell->last_activity_us = g_get_monotonic_time ();
+
   shell->wallpaper = ha_wallpaper_new (1280, 800);
   ha_wallpaper_load_prefs (shell->wallpaper);
+  shell->wp_listener_id = ha_wallpaper_add_listener (shell->wallpaper, on_wallpaper_prefs_changed, shell);
 
   shell->dbus_compat = ha_dbus_compat_new ();
   ha_dbus_compat_set_brightness_callback (shell->dbus_compat, on_brightness_changed, shell);
@@ -282,6 +468,9 @@ on_app_activate (GApplication *gapp, gpointer user_data)
                                              on_dashboard_summary,
                                              shell);
   shell->overlay = ha_layer_overlay_new (app, shell->windowed, shell->dbus_compat, shell->wallpaper);
+  ha_layer_overlay_set_refresh_callback (shell->overlay, on_overlay_refresh_dashboard, shell);
+  ha_layer_dashboard_set_device_callback (shell->dashboard, on_open_device_detail, shell);
+  ha_layer_dashboard_set_activity_callback (shell->dashboard, note_user_activity, shell);
   ha_layer_overlay_update_standby_info (shell->overlay,
                                         shell->weather_summary,
                                         shell->room_summary,
@@ -302,18 +491,29 @@ on_app_activate (GApplication *gapp, gpointer user_data)
     gtk_overlay_add_overlay (GTK_OVERLAY (root_overlay), ha_layer_overlay_get_sheet_widget (shell->overlay));
 
     shell->windowed_host = GTK_WINDOW (gtk_application_window_new (app));
-    gtk_window_set_title (shell->windowed_host, "HA Shell 0.2 Preview");
+    gtk_window_set_title (shell->windowed_host, "HA Shell 0.3");
     gtk_window_set_default_size (shell->windowed_host, 1280, 800);
     gtk_widget_add_css_class (GTK_WIDGET (shell->windowed_host), "ha-shell-root");
     gtk_window_set_child (shell->windowed_host, root_overlay);
+    attach_power_key_controller (GTK_WIDGET (shell->windowed_host), shell);
     gtk_window_present (shell->windowed_host);
+  } else {
+    attach_power_key_controller (GTK_WIDGET (ha_layer_dashboard_get_window (shell->dashboard)), shell);
+    attach_power_key_controller (ha_layer_overlay_get_sheet_widget (shell->overlay), shell);
   }
+
+  shell->power_key = ha_power_key_new (450, on_power_key_event, shell);
+  ha_power_key_start_evdev (shell->power_key);
 
   shell->status_source = ha_status_source_new (on_status_changed, shell);
   on_status_changed (shell);
 
   update_clock_tick (shell);
+  update_sys_tick (shell);
+  sync_photo_rotate_timer (shell);
   shell->clock_source_id = g_timeout_add_seconds (1, update_clock_tick, shell);
+  shell->sys_source_id = g_timeout_add_seconds (20, update_sys_tick, shell);
+  shell->idle_check_id = g_timeout_add_seconds (10, on_idle_check_tick, shell);
 }
 
 HaShellApp *
@@ -340,6 +540,15 @@ ha_shell_app_free (HaShellApp *shell)
     return;
 
   g_clear_handle_id (&shell->clock_source_id, g_source_remove);
+  g_clear_handle_id (&shell->sys_source_id, g_source_remove);
+  g_clear_handle_id (&shell->rotate_source_id, g_source_remove);
+  g_clear_handle_id (&shell->idle_check_id, g_source_remove);
+  if (shell->wallpaper != NULL && shell->wp_listener_id != 0)
+    ha_wallpaper_remove_listener (shell->wallpaper, shell->wp_listener_id);
+  g_clear_pointer (&shell->power_key, ha_power_key_free);
+  if (shell->cancellable != NULL)
+    g_cancellable_cancel (shell->cancellable);
+  g_clear_object (&shell->cancellable);
   g_clear_pointer (&shell->status_source, ha_status_source_free);
   g_clear_pointer (&shell->overlay, ha_layer_overlay_free);
   g_clear_pointer (&shell->dashboard, ha_layer_dashboard_free);

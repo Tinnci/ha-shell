@@ -1,7 +1,7 @@
 project(
   'ha-shell',
   'c',
-  version: '0.2.0',
+  version: '0.3.0',
   default_options: ['c_std=gnu11', 'warning_level=2'],
 )
 
@@ -52,6 +52,8 @@ shell_sources = [
   'src/wallpaper.c',
   'src/glass-card.c',
   'src/settings-view.c',
+  'src/sys-status.c',
+  'src/power-key.c',
 ]
 
 ha_shell_exe = executable(
@@ -100,6 +102,22 @@ test_wallpaper = executable(
   dependencies: [gtk4_dep, json_glib_dep, cairo_dep, math_dep],
 )
 test('wallpaper', test_wallpaper)
+
+test_sys_status = executable(
+  'test-sys-status',
+  ['tests/test_sys_status.c', 'src/sys-status.c'],
+  include_directories: include_directories('src'),
+  dependencies: [glib_dep, math_dep],
+)
+test('sys-status', test_sys_status)
+
+test_power_key = executable(
+  'test-power-key',
+  ['tests/test_power_key.c', 'src/power-key.c'],
+  include_directories: include_directories('src'),
+  dependencies: [glib_dep],
+)
+test('power-key', test_power_key)
 
 py3 = find_program('python3')
 test(

@@ -1,4 +1,4 @@
-/* ha-shell v0.2 HomeView-Pro8 Bento Glass Theme (GTK4) */
+/* ha-shell v0.3 HomeView-Pro8 Bento Glass Theme (GTK4) */
 
 window.ha-shell-root,
 window.ha-dashboard-window,
@@ -283,4 +283,39 @@ window.ha-overlay-window {
 .ha-app-tile:hover {
   background: rgba(92, 214, 208, 0.24);
   border-color: rgba(114, 230, 224, 0.65);
+}
+
+.ha-sys-pill {
+  padding: 4px 10px;
+}
+
+.bento-detail-btn {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: rgba(240, 248, 255, 0.88);
+}
+
+.bento-detail-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.ha-device-sheet-icon {
+  color: #7ee8e2;
+}
+
+.ha-device-sheet-value {
+  font-size: 30px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.ha-device-sheet-btn {
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+  border-radius: 14px;
 }

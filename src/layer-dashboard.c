@@ -14,6 +14,8 @@ typedef struct {
   GtkLabel *title;
   GtkLabel *value;
   GtkImage *icon;
+  GtkWidget *detail_btn;
+  JsonNode *card_node;
   char *payload;
 } MiniQuickTile;
 
@@ -90,6 +92,10 @@ struct _HaLayerDashboard {
   HaDashboardOverlayAction on_open_standby;
   HaDashboardOverlayAction on_open_wallpaper;
   HaDashboardSummaryCallback on_summary;
+  HaDashboardDeviceCallback on_open_device_detail;
+  gpointer device_user_data;
+  HaDashboardOverlayAction on_activity;
+  gpointer activity_user_data;
   gpointer user_data;
 };
 
@@ -427,6 +433,54 @@ on_open_controls_cb (GtkButton *btn, HaLayerDashboard *dash)
     dash->on_open_controls (dash->user_data);
 }
 
+static JsonNode *
+box_card_node (JsonObject *card)
+{
+  JsonNode *node = json_node_new (JSON_NODE_OBJECT);
+  json_node_set_object (node, card);
+  return node;
+}
+
+static void
+on_card_detail_clicked (GtkButton *btn, HaLayerDashboard *dash)
+{
+  JsonNode *node = g_object_get_data (G_OBJECT (btn), "ha-card-node");
+  if (node == NULL || dash->on_open_device_detail == NULL)
+    return;
+  if (JSON_NODE_HOLDS_OBJECT (node))
+    dash->on_open_device_detail (json_node_get_object (node), dash->device_user_data);
+}
+
+static void
+on_mini_detail_clicked (GtkButton *btn, HaLayerDashboard *dash)
+{
+  int idx = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (btn), "ha-mini-index"));
+  if (idx < 0 || idx >= 2 || dash->on_open_device_detail == NULL)
+    return;
+  if (dash->home_minis[idx].card_node != NULL &&
+      JSON_NODE_HOLDS_OBJECT (dash->home_minis[idx].card_node)) {
+    dash->on_open_device_detail (json_node_get_object (dash->home_minis[idx].card_node),
+                                 dash->device_user_data);
+  }
+}
+
+static gboolean
+on_dash_capture_event (GtkEventControllerLegacy *ctrl,
+                       GdkEvent                 *event,
+                       HaLayerDashboard         *dash)
+{
+  GdkEventType et;
+  (void) ctrl;
+  if (dash->on_activity == NULL || event == NULL)
+    return GDK_EVENT_PROPAGATE;
+  et = gdk_event_get_event_type (event);
+  if (et == GDK_BUTTON_PRESS || et == GDK_TOUCH_BEGIN ||
+      et == GDK_SCROLL || et == GDK_KEY_PRESS || et == GDK_MOTION_NOTIFY) {
+    dash->on_activity (dash->activity_user_data);
+  }
+  return GDK_EVENT_PROPAGATE;
+}
+
 static GtkWidget *
 build_device_tile (HaLayerDashboard *dash, JsonObject *card)
 {
@@ -437,6 +491,7 @@ build_device_tile (HaLayerDashboard *dash, JsonObject *card)
   GtkWidget *glass;
   GtkImage *icon;
   GtkLabel *title, *value, *detail;
+  GtkWidget *more_btn;
   const char *card_id = ha_dashboard_string (card, "id");
   const char *icon_name = ha_dashboard_string (card, "icon");
   const char *val_str = ha_dashboard_string (card, "value");
@@ -454,8 +509,14 @@ build_device_tile (HaLayerDashboard *dash, JsonObject *card)
   icon = GTK_IMAGE (gtk_image_new_from_icon_name (*icon_name ? icon_name : "kukui-sensor-symbolic"));
   gtk_image_set_pixel_size (icon, 20);
   title = make_label (ha_dashboard_string (card, "title"), "bento-card-head", PANGO_ELLIPSIZE_END, FALSE);
+  more_btn = gtk_button_new_from_icon_name ("open-menu-symbolic");
+  gtk_widget_add_css_class (more_btn, "bento-detail-btn");
+  g_object_set_data_full (G_OBJECT (more_btn), "ha-card-node",
+                          box_card_node (card), (GDestroyNotify) json_node_free);
+  g_signal_connect (more_btn, "clicked", G_CALLBACK (on_card_detail_clicked), dash);
   gtk_box_append (GTK_BOX (header), GTK_WIDGET (icon));
   gtk_box_append (GTK_BOX (header), GTK_WIDGET (title));
+  gtk_box_append (GTK_BOX (header), more_btn);
   gtk_box_append (GTK_BOX (inner), header);
 
   value = make_label (*val_str ? val_str : "--", "bento-device-value", PANGO_ELLIPSIZE_END, FALSE);
@@ -748,6 +809,7 @@ build_bento_page (HaLayerDashboard *dash)
     GtkWidget *m_inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
     GtkWidget *m_top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
     GtkWidget *m_pwr = gtk_image_new_from_icon_name ("kukui-power-symbolic");
+    GtkWidget *m_more = gtk_button_new_from_icon_name ("open-menu-symbolic");
     GtkWidget *m_wrap;
     GtkGesture *click = gtk_gesture_click_new ();
 
@@ -757,8 +819,13 @@ build_bento_page (HaLayerDashboard *dash)
     gtk_image_set_pixel_size (GTK_IMAGE (m_pwr), 14);
     gtk_widget_set_hexpand (m_pwr, TRUE);
     gtk_widget_set_halign (m_pwr, GTK_ALIGN_END);
+    gtk_widget_add_css_class (m_more, "bento-detail-btn");
+    g_object_set_data (G_OBJECT (m_more), "ha-mini-index", GINT_TO_POINTER (i));
+    g_signal_connect (m_more, "clicked", G_CALLBACK (on_mini_detail_clicked), dash);
+    dash->home_minis[i].detail_btn = m_more;
     gtk_box_append (GTK_BOX (m_top), GTK_WIDGET (dash->home_minis[i].icon));
     gtk_box_append (GTK_BOX (m_top), m_pwr);
+    gtk_box_append (GTK_BOX (m_top), m_more);
 
     dash->home_minis[i].title = make_label ("--", "bento-card-meta", PANGO_ELLIPSIZE_END, FALSE);
     dash->home_minis[i].value = make_label ("--", "bento-metric-cap", PANGO_ELLIPSIZE_END, FALSE);
@@ -1143,6 +1210,13 @@ ha_layer_dashboard_new (GtkApplication             *app,
   gtk_box_append (GTK_BOX (fg_box), dock_wrap);
   gtk_overlay_add_overlay (GTK_OVERLAY (dash->root_overlay), fg_box);
 
+  {
+    GtkEventController *legacy = gtk_event_controller_legacy_new ();
+    gtk_event_controller_set_propagation_phase (legacy, GTK_PHASE_CAPTURE);
+    g_signal_connect (legacy, "event", G_CALLBACK (on_dash_capture_event), dash);
+    gtk_widget_add_controller (dash->root_overlay, legacy);
+  }
+
   if (!windowed) {
     gtk_window_set_child (dash->window, dash->root_overlay);
     gtk_window_present (dash->window);
@@ -1177,8 +1251,10 @@ ha_layer_dashboard_free (HaLayerDashboard *dash)
   g_free (dash->page_id);
   g_free (dash->nav_sig);
   g_free (dash->media_mini_payload);
-  for (int i = 0; i < 2; i++)
+  for (int i = 0; i < 2; i++) {
     g_free (dash->home_minis[i].payload);
+    g_clear_pointer (&dash->home_minis[i].card_node, json_node_free);
+  }
   if (dash->window != NULL)
     gtk_window_destroy (dash->window);
   g_free (dash);
@@ -1203,6 +1279,26 @@ ha_layer_dashboard_scroll_to_page (HaLayerDashboard *dash, guint page_index)
   target = adw_carousel_get_nth_page (dash->carousel, page_index);
   if (target != NULL)
     adw_carousel_scroll_to (dash->carousel, target, TRUE);
+}
+
+void
+ha_layer_dashboard_set_device_callback (HaLayerDashboard          *dashboard,
+                                        HaDashboardDeviceCallback  callback,
+                                        gpointer                   user_data)
+{
+  g_return_if_fail (dashboard != NULL);
+  dashboard->on_open_device_detail = callback;
+  dashboard->device_user_data = user_data;
+}
+
+void
+ha_layer_dashboard_set_activity_callback (HaLayerDashboard         *dashboard,
+                                          HaDashboardOverlayAction  callback,
+                                          gpointer                  user_data)
+{
+  g_return_if_fail (dashboard != NULL);
+  dashboard->on_activity = callback;
+  dashboard->activity_user_data = user_data;
 }
 
 static void
@@ -1297,6 +1393,8 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
         gtk_label_set_text (dash->home_minis[mini_idx].value, ha_dashboard_string (card, "value"));
         g_free (dash->home_minis[mini_idx].payload);
         dash->home_minis[mini_idx].payload = build_action_payload (cid, primary_id);
+        g_clear_pointer (&dash->home_minis[mini_idx].card_node, json_node_free);
+        dash->home_minis[mini_idx].card_node = box_card_node (card);
         if (ha_dashboard_bool (card, "active"))
           gtk_widget_add_css_class (dash->home_minis[mini_idx].wrapper, "active");
         else

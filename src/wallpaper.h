@@ -49,10 +49,17 @@ const char *ha_wallpaper_get_standby_style_id (const HaWallpaper *wp);
 void ha_wallpaper_set_standby_style (HaWallpaper *wp, HaStandbyStyle style);
 gboolean ha_wallpaper_set_standby_style_id (HaWallpaper *wp, const char *style_id);
 
+int ha_wallpaper_get_photo_rotate_s (const HaWallpaper *wp);
+void ha_wallpaper_set_photo_rotate_s (HaWallpaper *wp, int seconds);
+
+int ha_wallpaper_get_standby_timeout_s (const HaWallpaper *wp);
+void ha_wallpaper_set_standby_timeout_s (HaWallpaper *wp, int seconds);
+
 cairo_surface_t *ha_wallpaper_get_base_surface (HaWallpaper *wp);
 cairo_surface_t *ha_wallpaper_get_glass_surface (HaWallpaper *wp);
 
 GPtrArray *ha_wallpaper_scan_photos (void);
+gboolean ha_wallpaper_next_photo (HaWallpaper *wp);
 
 char *ha_wallpaper_default_prefs_path (void);
 gboolean ha_wallpaper_load_prefs (HaWallpaper *wp);

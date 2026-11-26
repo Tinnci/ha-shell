@@ -22,6 +22,8 @@ struct _HaWallpaper {
   int hue;
   int lightness;
   gboolean night_glass;
+  int photo_rotate_s;
+  int standby_timeout_s;
   char *photo_path;
   cairo_surface_t *base_surface;
   cairo_surface_t *glass_surface;
@@ -334,6 +336,8 @@ ha_wallpaper_new (int width, int height)
   wp->hue = 218;
   wp->lightness = 42;
   wp->night_glass = FALSE;
+  wp->photo_rotate_s = 300;
+  wp->standby_timeout_s = 300;
   wp->listeners = g_array_new (FALSE, FALSE, sizeof (WallpaperListener));
   wp->next_listener_id = 1;
   wp->dirty = TRUE;
@@ -499,6 +503,50 @@ ha_wallpaper_set_standby_style_id (HaWallpaper *wp, const char *style_id)
   return TRUE;
 }
 
+int
+ha_wallpaper_get_photo_rotate_s (const HaWallpaper *wp)
+{
+  return wp != NULL ? wp->photo_rotate_s : 300;
+}
+
+void
+ha_wallpaper_set_photo_rotate_s (HaWallpaper *wp, int seconds)
+{
+  int clamped;
+  g_return_if_fail (wp != NULL);
+  clamped = seconds <= 0 ? 0 : CLAMP (seconds, 10, 86400);
+  if (wp->photo_rotate_s == clamped)
+    return;
+  wp->photo_rotate_s = clamped;
+  notify_listeners (wp);
+}
+
+int
+ha_wallpaper_get_standby_timeout_s (const HaWallpaper *wp)
+{
+  return wp != NULL ? wp->standby_timeout_s : 300;
+}
+
+void
+ha_wallpaper_set_standby_timeout_s (HaWallpaper *wp, int seconds)
+{
+  int clamped;
+  g_return_if_fail (wp != NULL);
+  clamped = seconds <= 0 ? 0 : CLAMP (seconds, 10, 86400);
+  if (wp->standby_timeout_s == clamped)
+    return;
+  wp->standby_timeout_s = clamped;
+  notify_listeners (wp);
+}
+
+static int
+cmp_str_ptr (gconstpointer a, gconstpointer b)
+{
+  const char *const *sa = a;
+  const char *const *sb = b;
+  return g_strcmp0 (*sa, *sb);
+}
+
 cairo_surface_t *
 ha_wallpaper_get_base_surface (HaWallpaper *wp)
 {
@@ -546,7 +594,32 @@ ha_wallpaper_scan_photos (void)
         g_ptr_array_add (list, g_steal_pointer (&full));
     }
   }
+  if (list->len > 1)
+    g_ptr_array_sort (list, cmp_str_ptr);
   return list;
+}
+
+gboolean
+ha_wallpaper_next_photo (HaWallpaper *wp)
+{
+  g_autoptr (GPtrArray) photos = NULL;
+  guint next_idx = 0;
+
+  g_return_val_if_fail (wp != NULL, FALSE);
+  photos = ha_wallpaper_scan_photos ();
+  if (photos == NULL || photos->len == 0)
+    return FALSE;
+
+  if (wp->photo_path != NULL) {
+    for (guint i = 0; i < photos->len; i++) {
+      if (g_strcmp0 (g_ptr_array_index (photos, i), wp->photo_path) == 0) {
+        next_idx = (i + 1) % photos->len;
+        break;
+      }
+    }
+  }
+
+  return ha_wallpaper_set_photo_path (wp, g_ptr_array_index (photos, next_idx));
 }
 
 char *
@@ -583,6 +656,10 @@ ha_wallpaper_load_prefs_from (HaWallpaper *wp, const char *path)
     ha_wallpaper_set_preset_id (wp, json_object_get_string_member (obj, "preset"));
   if (json_object_has_member (obj, "standby_style"))
     ha_wallpaper_set_standby_style_id (wp, json_object_get_string_member (obj, "standby_style"));
+  if (json_object_has_member (obj, "photo_rotate_s"))
+    ha_wallpaper_set_photo_rotate_s (wp, (int) json_object_get_int_member (obj, "photo_rotate_s"));
+  if (json_object_has_member (obj, "standby_timeout_s"))
+    ha_wallpaper_set_standby_timeout_s (wp, (int) json_object_get_int_member (obj, "standby_timeout_s"));
 
   wp->dirty = TRUE;
   notify_listeners (wp);
@@ -623,6 +700,10 @@ ha_wallpaper_save_prefs_to (const HaWallpaper *wp, const char *path)
   json_builder_add_boolean_value (b, wp->night_glass);
   json_builder_set_member_name (b, "standby_style");
   json_builder_add_string_value (b, ha_wallpaper_get_standby_style_id (wp));
+  json_builder_set_member_name (b, "photo_rotate_s");
+  json_builder_add_int_value (b, wp->photo_rotate_s);
+  json_builder_set_member_name (b, "standby_timeout_s");
+  json_builder_add_int_value (b, wp->standby_timeout_s);
   json_builder_end_object (b);
 
   root = json_builder_get_root (b);
