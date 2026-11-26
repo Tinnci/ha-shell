@@ -6,7 +6,7 @@ Purpose-built GTK4 + `gtk4-layer-shell` Wayland smart-home shell for `google-kuk
 
 ```text
 tinydm (Wayland session selector: phosh.desktop | ha-shell.desktop)
-  └── /usr/bin/phoc -S -C /etc/ha-shell/phoc.ini -E ha-shell-session
+  └── /usr/bin/phoc -C /etc/ha-shell/phoc.ini -E ha-shell-session
         ├── user services kept alive:
         │     ├── pipewire / pipewire-pulse / wireplumber
         │     ├── kukui-display-agent (HTTP :10710 + ~/.local/state/kukui-display/{dashboard.json,status.json})
