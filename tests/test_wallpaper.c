@@ -11,21 +11,31 @@ test_presets_and_blur (void)
   g_assert_nonnull (wp);
   for (guint i = 0; i < G_N_ELEMENTS (presets); i++) {
     cairo_surface_t *base;
+    cairo_surface_t *soft;
     cairo_surface_t *glass;
+    cairo_surface_t *deep_glass;
     double seed_hue;
     double tr = -1.0, tg = -1.0, tb = -1.0;
 
     g_assert_true (ha_wallpaper_set_preset_id (wp, presets[i]));
     base = ha_wallpaper_get_base_surface (wp);
+    soft = ha_wallpaper_get_soft_surface (wp);
     glass = ha_wallpaper_get_glass_surface (wp);
+    deep_glass = ha_wallpaper_get_deep_glass_surface (wp);
     seed_hue = ha_wallpaper_get_seed_hue (wp);
     ha_wallpaper_get_tonal_rgb (wp, 0.0, 0.4, 0.5, &tr, &tg, &tb);
     g_assert_nonnull (base);
+    g_assert_nonnull (soft);
     g_assert_nonnull (glass);
+    g_assert_nonnull (deep_glass);
     g_assert_cmpint (cairo_image_surface_get_width (base), ==, 640);
     g_assert_cmpint (cairo_image_surface_get_height (base), ==, 400);
+    g_assert_cmpint (cairo_image_surface_get_width (soft), >=, 32);
+    g_assert_cmpint (cairo_image_surface_get_height (soft), >=, 32);
     g_assert_cmpint (cairo_image_surface_get_width (glass), >=, 32);
     g_assert_cmpint (cairo_image_surface_get_height (glass), >=, 32);
+    g_assert_cmpint (cairo_image_surface_get_width (deep_glass), >=, 32);
+    g_assert_cmpint (cairo_image_surface_get_height (deep_glass), >=, 32);
     g_assert_cmpfloat (seed_hue, >=, 0.0);
     g_assert_cmpfloat (seed_hue, <, 360.0);
     g_assert_cmpfloat (tr, >=, 0.0);

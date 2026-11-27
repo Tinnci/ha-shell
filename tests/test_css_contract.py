@@ -73,6 +73,11 @@ assert "cairo_paint (cr);" in glass_card_c
 assert "cairo_paint_with_alpha" not in glass_card_c
 assert "hv-dock-glass" in dash_src
 assert "hv-voice-accent" in dash_src
+wallpaper_h = (ROOT / "src" / "wallpaper.h").read_text(encoding="utf-8")
+assert "ha_wallpaper_get_deep_glass_surface" in wallpaper_h
+assert "ha_cairo_paint_progressive_blur" in dash_src
+overlay_c = (ROOT / "src" / "layer-overlay.c").read_text(encoding="utf-8")
+assert "ha_cairo_paint_progressive_blur" in overlay_c
 
 # Layer-shell exclusive zone contract:
 # - topbar reserves its height so normal Wayland apps never sit under the status bar

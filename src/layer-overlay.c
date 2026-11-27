@@ -113,7 +113,7 @@ on_standby_bg_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer us
     style = ha_wallpaper_get_standby_style (overlay->wallpaper);
     surf = style == HA_STANDBY_STYLE_PHOTO_FRAME
       ? ha_wallpaper_get_base_surface (overlay->wallpaper)
-      : ha_wallpaper_get_glass_surface (overlay->wallpaper);
+      : ha_wallpaper_get_deep_glass_surface (overlay->wallpaper);
     if (surf != NULL) {
       int sw = cairo_image_surface_get_width (surf);
       int sh = cairo_image_surface_get_height (surf);
@@ -124,9 +124,21 @@ on_standby_bg_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer us
       cairo_paint (cr);
       cairo_restore (cr);
     }
+    if (style == HA_STANDBY_STYLE_PHOTO_FRAME) {
+      cairo_pattern_t *scrim;
+      ha_cairo_paint_progressive_blur (cr, overlay->wallpaper, 0.0, 0.0, (double) w, (double) h,
+                                       h * 0.42, (double) h, 1.0);
+      scrim = cairo_pattern_create_linear (0.0, h * 0.35, 0.0, (double) h);
+      cairo_pattern_add_color_stop_rgba (scrim, 0.0, 0.02, 0.04, 0.08, 0.0);
+      cairo_pattern_add_color_stop_rgba (scrim, 1.0, 0.02, 0.04, 0.08, 0.42);
+      cairo_set_source (cr, scrim);
+      cairo_paint (cr);
+      cairo_pattern_destroy (scrim);
+      return;
+    }
   }
 
-  cairo_set_source_rgba (cr, 0.02, 0.04, 0.08, style == HA_STANDBY_STYLE_PHOTO_FRAME ? 0.34 : 0.68);
+  cairo_set_source_rgba (cr, 0.02, 0.04, 0.08, 0.68);
   cairo_paint (cr);
 }
 

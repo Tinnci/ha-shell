@@ -60,7 +60,9 @@ gboolean ha_wallpaper_is_app_pinned (const HaWallpaper *wp, const char *app_id);
 gboolean ha_wallpaper_toggle_pinned_app (HaWallpaper *wp, const char *app_id);
 
 cairo_surface_t *ha_wallpaper_get_base_surface (HaWallpaper *wp);
+cairo_surface_t *ha_wallpaper_get_soft_surface (HaWallpaper *wp);
 cairo_surface_t *ha_wallpaper_get_glass_surface (HaWallpaper *wp);
+cairo_surface_t *ha_wallpaper_get_deep_glass_surface (HaWallpaper *wp);
 double ha_wallpaper_get_seed_hue (HaWallpaper *wp);
 void ha_wallpaper_get_tonal_rgb (HaWallpaper *wp,
                                  double       hue_offset,

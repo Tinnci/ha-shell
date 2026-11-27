@@ -49,6 +49,89 @@ ha_cairo_smooth_rounded_rect (cairo_t *cr,
   cairo_close_path (cr);
 }
 
+void
+ha_cairo_paint_surface_masked (cairo_t         *cr,
+                               cairo_surface_t *surf,
+                               double           offset_x,
+                               double           offset_y,
+                               double           target_w,
+                               double           target_h,
+                               cairo_pattern_t *mask_pat)
+{
+  int sw, sh;
+  cairo_pattern_t *pat;
+  cairo_matrix_t mat;
+
+  if (surf == NULL || target_w <= 0.0 || target_h <= 0.0)
+    return;
+  sw = cairo_image_surface_get_width (surf);
+  sh = cairo_image_surface_get_height (surf);
+  if (sw <= 0 || sh <= 0)
+    return;
+
+  pat = cairo_pattern_create_for_surface (surf);
+  cairo_pattern_set_filter (pat, CAIRO_FILTER_BILINEAR);
+  cairo_pattern_set_extend (pat, CAIRO_EXTEND_PAD);
+  cairo_matrix_init_scale (&mat, (double) sw / target_w, (double) sh / target_h);
+  cairo_matrix_translate (&mat, offset_x, offset_y);
+  cairo_pattern_set_matrix (pat, &mat);
+
+  cairo_set_source (cr, pat);
+  if (mask_pat != NULL)
+    cairo_mask (cr, mask_pat);
+  else
+    cairo_paint (cr);
+  cairo_pattern_destroy (pat);
+}
+
+void
+ha_cairo_paint_progressive_blur (cairo_t     *cr,
+                                 HaWallpaper *wp,
+                                 double       offset_x,
+                                 double       offset_y,
+                                 double       target_w,
+                                 double       target_h,
+                                 double       y_sharp,
+                                 double       y_deep,
+                                 double       max_alpha)
+{
+  cairo_surface_t *tiers[3];
+  double starts[3];
+  double ends[3];
+  double dy, a;
+
+  if (wp == NULL || target_w <= 0.0 || target_h <= 0.0)
+    return;
+
+  dy = y_deep - y_sharp;
+  a = CLAMP (max_alpha, 0.0, 1.0);
+  if (fabs (dy) < 1.0 || a <= 0.0)
+    return;
+
+  tiers[0] = ha_wallpaper_get_soft_surface (wp);
+  tiers[1] = ha_wallpaper_get_glass_surface (wp);
+  tiers[2] = ha_wallpaper_get_deep_glass_surface (wp);
+
+  starts[0] = y_sharp;
+  ends[0]   = y_sharp + dy * 0.48;
+  starts[1] = y_sharp + dy * 0.22;
+  ends[1]   = y_sharp + dy * 0.78;
+  starts[2] = y_sharp + dy * 0.50;
+  ends[2]   = y_deep;
+
+  for (int i = 0; i < 3; i++) {
+    cairo_pattern_t *mask;
+    if (tiers[i] == NULL)
+      continue;
+    mask = cairo_pattern_create_linear (0.0, starts[i], 0.0, ends[i]);
+    cairo_pattern_set_extend (mask, CAIRO_EXTEND_PAD);
+    cairo_pattern_add_color_stop_rgba (mask, 0.0, 1.0, 1.0, 1.0, 0.0);
+    cairo_pattern_add_color_stop_rgba (mask, 1.0, 1.0, 1.0, 1.0, a);
+    ha_cairo_paint_surface_masked (cr, tiers[i], offset_x, offset_y, target_w, target_h, mask);
+    cairo_pattern_destroy (mask);
+  }
+}
+
 static void
 on_glass_draw (GtkDrawingArea *area,
                cairo_t        *cr,
@@ -57,7 +140,7 @@ on_glass_draw (GtkDrawingArea *area,
                gpointer        user_data)
 {
   GlassSurfaceCtx *ctx = user_data;
-  cairo_surface_t *glass;
+  cairo_surface_t *glass, *deep_glass;
   cairo_pattern_t *wash;
   gboolean is_active, is_unavail, is_pending, night_glass;
   gboolean is_dock, is_media, is_voice, is_mini;
@@ -79,6 +162,7 @@ on_glass_draw (GtkDrawingArea *area,
   cairo_clip (cr);
 
   glass = ctx->wp != NULL ? ha_wallpaper_get_glass_surface (ctx->wp) : NULL;
+  deep_glass = ctx->wp != NULL ? ha_wallpaper_get_deep_glass_surface (ctx->wp) : NULL;
   if (glass != NULL && ctx->root_ref != NULL) {
     int gw = cairo_image_surface_get_width (glass);
     int gh = cairo_image_surface_get_height (glass);
@@ -96,13 +180,26 @@ on_glass_draw (GtkDrawingArea *area,
         bounds.origin.x = 0.0f;
         bounds.origin.y = 0.0f;
       }
-      cairo_save (cr);
-      cairo_translate (cr, -bounds.origin.x, -bounds.origin.y);
-      cairo_scale (cr, (double) rw / (double) gw, (double) rh / (double) gh);
-      cairo_set_source_surface (cr, glass, 0, 0);
-      cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
-      cairo_paint (cr);
-      cairo_restore (cr);
+      ha_cairo_paint_surface_masked (cr, glass, bounds.origin.x, bounds.origin.y,
+                                     (double) rw, (double) rh, NULL);
+      if (deep_glass != NULL) {
+        cairo_pattern_t *prog_mask = cairo_pattern_create_linear (0.0, 0.0, 0.0, (double) h);
+        cairo_pattern_set_extend (prog_mask, CAIRO_EXTEND_PAD);
+        if (is_dock) {
+          cairo_pattern_add_color_stop_rgba (prog_mask, 0.0, 1.0, 1.0, 1.0, 0.55);
+          cairo_pattern_add_color_stop_rgba (prog_mask, 1.0, 1.0, 1.0, 1.0, 1.0);
+        } else if (is_mini) {
+          cairo_pattern_add_color_stop_rgba (prog_mask, 0.0, 1.0, 1.0, 1.0, 0.72);
+          cairo_pattern_add_color_stop_rgba (prog_mask, 1.0, 1.0, 1.0, 1.0, 1.0);
+        } else {
+          cairo_pattern_add_color_stop_rgba (prog_mask, 0.0, 1.0, 1.0, 1.0, 0.0);
+          cairo_pattern_add_color_stop_rgba (prog_mask, 0.38, 1.0, 1.0, 1.0, 0.35);
+          cairo_pattern_add_color_stop_rgba (prog_mask, 0.90, 1.0, 1.0, 1.0, 1.0);
+        }
+        ha_cairo_paint_surface_masked (cr, deep_glass, bounds.origin.x, bounds.origin.y,
+                                       (double) rw, (double) rh, prog_mask);
+        cairo_pattern_destroy (prog_mask);
+      }
     }
   } else {
     cairo_set_source_rgb (cr, 0.08, 0.13, 0.20);

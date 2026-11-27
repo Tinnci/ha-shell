@@ -242,12 +242,18 @@ on_wallpaper_bg_draw (GtkDrawingArea *area,
   cairo_paint (cr);
   cairo_restore (cr);
 
+  /* Atmospheric top & bottom edge progressive blur for topbar and dock separation */
+  ha_cairo_paint_progressive_blur (cr, dash->wallpaper, 0.0, 0.0, (double) w, (double) h,
+                                   108.0, 0.0, 0.92);
+  ha_cairo_paint_progressive_blur (cr, dash->wallpaper, 0.0, 0.0, (double) w, (double) h,
+                                   (double) h - 168.0, (double) h, 0.88);
+
   /* Subtle top edge darkening for floating topbar legibility */
-  cairo_pattern_t *scrim = cairo_pattern_create_linear (0, 0, 0, 64);
-  cairo_pattern_add_color_stop_rgba (scrim, 0.0, 0.03, 0.05, 0.09, 0.32);
+  cairo_pattern_t *scrim = cairo_pattern_create_linear (0, 0, 0, 72);
+  cairo_pattern_add_color_stop_rgba (scrim, 0.0, 0.03, 0.05, 0.09, 0.20);
   cairo_pattern_add_color_stop_rgba (scrim, 1.0, 0.03, 0.05, 0.09, 0.0);
   cairo_set_source (cr, scrim);
-  cairo_rectangle (cr, 0, 0, w, 64);
+  cairo_rectangle (cr, 0, 0, w, 72);
   cairo_fill (cr);
   cairo_pattern_destroy (scrim);
 }
@@ -283,9 +289,13 @@ on_photo_thumb_draw (GtkDrawingArea *area,
   cairo_paint (cr);
   cairo_restore (cr);
 
-  cairo_pattern_t *scrim = cairo_pattern_create_linear (0, h * 0.35, 0, h);
+  /* 3-tier bottom progressive blur so caption floats cleanly without harsh black bar */
+  ha_cairo_paint_progressive_blur (cr, dash->wallpaper, 0.0, 0.0, (double) w, (double) h,
+                                   h * 0.34, (double) h, 1.0);
+
+  cairo_pattern_t *scrim = cairo_pattern_create_linear (0, h * 0.45, 0, h);
   cairo_pattern_add_color_stop_rgba (scrim, 0.0, 0.0, 0.0, 0.0, 0.0);
-  cairo_pattern_add_color_stop_rgba (scrim, 1.0, 0.04, 0.07, 0.12, 0.72);
+  cairo_pattern_add_color_stop_rgba (scrim, 1.0, 0.04, 0.07, 0.12, 0.38);
   cairo_set_source (cr, scrim);
   cairo_paint (cr);
   cairo_pattern_destroy (scrim);

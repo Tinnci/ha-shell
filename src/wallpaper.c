@@ -27,7 +27,9 @@ struct _HaWallpaper {
   GPtrArray *pinned_apps;
   char *photo_path;
   cairo_surface_t *base_surface;
+  cairo_surface_t *soft_surface;
   cairo_surface_t *glass_surface;
+  cairo_surface_t *deep_glass_surface;
   GArray *listeners;
   guint next_listener_id;
   double seed_hue;
@@ -277,10 +279,15 @@ box_blur_pass (guint32 *src, guint32 *dst, int w, int h, int radius, gboolean ho
 }
 
 static cairo_surface_t *
-build_blurred_surface (cairo_surface_t *base, int src_w, int src_h)
+build_blurred_surface (cairo_surface_t *base,
+                       int              src_w,
+                       int              src_h,
+                       int              divisor,
+                       int              radius,
+                       int              passes)
 {
-  int bw = MAX (32, src_w / GLASS_BLUR_DIVISOR);
-  int bh = MAX (32, src_h / GLASS_BLUR_DIVISOR);
+  int bw = MAX (32, src_w / MAX (1, divisor));
+  int bh = MAX (32, src_h / MAX (1, divisor));
   cairo_surface_t *small = cairo_image_surface_create (CAIRO_FORMAT_RGB24, bw, bh);
   cairo_surface_t *tmp = cairo_image_surface_create (CAIRO_FORMAT_RGB24, bw, bh);
   cairo_t *cr = cairo_create (small);
@@ -296,9 +303,9 @@ build_blurred_surface (cairo_surface_t *base, int src_w, int src_h)
   sdata = (guint32 *) cairo_image_surface_get_data (small);
   tdata = (guint32 *) cairo_image_surface_get_data (tmp);
 
-  for (int pass = 0; pass < 2; pass++) {
-    box_blur_pass (sdata, tdata, bw, bh, 4, TRUE);
-    box_blur_pass (tdata, sdata, bw, bh, 4, FALSE);
+  for (int pass = 0; pass < passes; pass++) {
+    box_blur_pass (sdata, tdata, bw, bh, radius, TRUE);
+    box_blur_pass (tdata, sdata, bw, bh, radius, FALSE);
   }
 
   cairo_surface_mark_dirty (small);
@@ -392,11 +399,14 @@ ensure_surfaces (HaWallpaper *wp)
 {
   cairo_t *cr;
 
-  if (!wp->dirty && wp->base_surface != NULL && wp->glass_surface != NULL)
+  if (!wp->dirty && wp->base_surface != NULL &&
+      wp->soft_surface != NULL && wp->glass_surface != NULL && wp->deep_glass_surface != NULL)
     return;
 
   g_clear_pointer (&wp->base_surface, cairo_surface_destroy);
+  g_clear_pointer (&wp->soft_surface, cairo_surface_destroy);
   g_clear_pointer (&wp->glass_surface, cairo_surface_destroy);
+  g_clear_pointer (&wp->deep_glass_surface, cairo_surface_destroy);
 
   wp->base_surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, wp->width, wp->height);
   cr = cairo_create (wp->base_surface);
@@ -404,7 +414,10 @@ ensure_surfaces (HaWallpaper *wp)
     render_procedural (wp, cr, wp->width, wp->height);
   cairo_destroy (cr);
 
-  wp->glass_surface = build_blurred_surface (wp->base_surface, wp->width, wp->height);
+  /* 3-tier Gaussian-approximated blur pyramid (3 passes each) for progressive blur */
+  wp->soft_surface = build_blurred_surface (wp->base_surface, wp->width, wp->height, 4, 3, 3);
+  wp->glass_surface = build_blurred_surface (wp->base_surface, wp->width, wp->height, GLASS_BLUR_DIVISOR, 5, 3);
+  wp->deep_glass_surface = build_blurred_surface (wp->base_surface, wp->width, wp->height, 10, 6, 3);
   compute_seed_hue (wp);
   wp->dirty = FALSE;
 }
@@ -436,7 +449,9 @@ ha_wallpaper_free (HaWallpaper *wp)
   if (wp == NULL)
     return;
   g_clear_pointer (&wp->base_surface, cairo_surface_destroy);
+  g_clear_pointer (&wp->soft_surface, cairo_surface_destroy);
   g_clear_pointer (&wp->glass_surface, cairo_surface_destroy);
+  g_clear_pointer (&wp->deep_glass_surface, cairo_surface_destroy);
   g_clear_pointer (&wp->photo_path, g_free);
   g_clear_pointer (&wp->pinned_apps, g_ptr_array_unref);
   if (wp->listeners != NULL)
@@ -643,11 +658,27 @@ ha_wallpaper_get_base_surface (HaWallpaper *wp)
 }
 
 cairo_surface_t *
+ha_wallpaper_get_soft_surface (HaWallpaper *wp)
+{
+  g_return_val_if_fail (wp != NULL, NULL);
+  ensure_surfaces (wp);
+  return wp->soft_surface;
+}
+
+cairo_surface_t *
 ha_wallpaper_get_glass_surface (HaWallpaper *wp)
 {
   g_return_val_if_fail (wp != NULL, NULL);
   ensure_surfaces (wp);
   return wp->glass_surface;
+}
+
+cairo_surface_t *
+ha_wallpaper_get_deep_glass_surface (HaWallpaper *wp)
+{
+  g_return_val_if_fail (wp != NULL, NULL);
+  ensure_surfaces (wp);
+  return wp->deep_glass_surface;
 }
 
 double
