@@ -341,9 +341,12 @@ on_mini_preview_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer 
 
   /* Mini Bento preview card outlines with concentric 8px smooth corners */
   double cw = (w - 40) / 3.0;
+  double tr = 0.08, tg = 0.14, tb = 0.22;
+  gboolean night = ha_wallpaper_get_night_glass (s->wallpaper);
+  ha_wallpaper_get_tonal_rgb (s->wallpaper, 0.0, 0.22, night ? 0.12 : 0.20, &tr, &tg, &tb);
   for (int i = 0; i < 3; i++) {
     ha_cairo_smooth_rounded_rect (cr, 14 + i * (cw + 6), h * 0.42, cw, h * 0.34, 8.0);
-    cairo_set_source_rgba (cr, 0.08, 0.14, 0.22, ha_wallpaper_get_night_glass (s->wallpaper) ? 0.56 : 0.34);
+    cairo_set_source_rgba (cr, tr, tg, tb, night ? 0.56 : 0.34);
     cairo_fill_preserve (cr);
     cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.42);
     cairo_set_line_width (cr, 1.0);
@@ -367,10 +370,10 @@ on_wp_changed (HaWallpaper *wp, gpointer user_data)
 }
 
 static GtkWidget *
-make_sidebar_row (const char *icon_name, const char *title, const char *badge_cls)
+make_sidebar_row (HaWallpaper *wp, const char *icon_name, const char *title, const char *badge_cls)
 {
   GtkWidget *row_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-  GtkWidget *badge = ha_glass_icon_new (NULL,
+  GtkWidget *badge = ha_glass_icon_new (wp,
                                         NULL,
                                         icon_name,
                                         ha_glass_tint_from_class (badge_cls),
@@ -442,11 +445,11 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
   gtk_widget_set_size_request (side_box, 210, -1);
   s->sidebar = GTK_LIST_BOX (gtk_list_box_new ());
   gtk_widget_add_css_class (GTK_WIDGET (s->sidebar), "navigation-sidebar");
-  gtk_list_box_append (s->sidebar, make_sidebar_row ("emblem-system-symbolic", zh ? "通用" : "General", "badge-blue"));
-  gtk_list_box_append (s->sidebar, make_sidebar_row ("display-brightness-symbolic", zh ? "显示与待机" : "Display & Standby", "badge-teal"));
-  gtk_list_box_append (s->sidebar, make_sidebar_row ("image-x-generic-symbolic", zh ? "壁纸与外观" : "Wallpaper", "badge-indigo"));
-  gtk_list_box_append (s->sidebar, make_sidebar_row ("user-home-symbolic", zh ? "家庭与语音" : "HA & Voice", "badge-amber"));
-  gtk_list_box_append (s->sidebar, make_sidebar_row ("dialog-information-symbolic", zh ? "系统与关于" : "System & About", "badge-slate"));
+  gtk_list_box_append (s->sidebar, make_sidebar_row (wallpaper, "emblem-system-symbolic", zh ? "通用" : "General", "badge-blue"));
+  gtk_list_box_append (s->sidebar, make_sidebar_row (wallpaper, "display-brightness-symbolic", zh ? "显示与待机" : "Display & Standby", "badge-teal"));
+  gtk_list_box_append (s->sidebar, make_sidebar_row (wallpaper, "image-x-generic-symbolic", zh ? "壁纸与外观" : "Wallpaper", "badge-indigo"));
+  gtk_list_box_append (s->sidebar, make_sidebar_row (wallpaper, "user-home-symbolic", zh ? "家庭与语音" : "HA & Voice", "badge-amber"));
+  gtk_list_box_append (s->sidebar, make_sidebar_row (wallpaper, "dialog-information-symbolic", zh ? "系统与关于" : "System & About", "badge-slate"));
   g_signal_connect (s->sidebar, "row-selected", G_CALLBACK (on_sidebar_row_selected), s);
   gtk_box_append (GTK_BOX (side_box), GTK_WIDGET (s->sidebar));
 

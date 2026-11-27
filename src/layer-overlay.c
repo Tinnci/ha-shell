@@ -443,7 +443,7 @@ populate_apps_grid (HaLayerOverlay *overlay)
     gtk_widget_set_halign (box, GTK_ALIGN_CENTER);
 
     icon = g_app_info_get_icon (info);
-    img = ha_glass_icon_new_from_gicon (NULL,
+    img = ha_glass_icon_new_from_gicon (overlay->wallpaper,
                                         NULL,
                                         icon,
                                         HA_GLASS_TINT_CLEAR,

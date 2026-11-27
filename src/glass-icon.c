@@ -108,7 +108,7 @@ on_glass_icon_draw (GtkDrawingArea *area,
   cairo_surface_t *glass;
   cairo_pattern_t *body, *dome, *caustic, *backing, *bevel, *rim;
   GtkStateFlags flags;
-  gboolean night_glass, prelight, active;
+  gboolean prelight, active;
   double dw = (double) w;
   double dh = (double) h;
   double r;
@@ -118,7 +118,6 @@ on_glass_icon_draw (GtkDrawingArea *area,
     return;
 
   spec = &TINT_SPECS[ctx->tint];
-  night_glass = ctx->wp != NULL && ha_wallpaper_get_night_glass (ctx->wp);
   flags = gtk_widget_get_state_flags (ctx->overlay);
   prelight = (flags & GTK_STATE_FLAG_PRELIGHT) != 0;
   active = (flags & GTK_STATE_FLAG_ACTIVE) != 0;
@@ -173,7 +172,7 @@ on_glass_icon_draw (GtkDrawingArea *area,
       cairo_scale (cr, (double) rw / (double) gw, (double) rh / (double) gh);
       cairo_set_source_surface (cr, glass, 0, 0);
       cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
-      cairo_paint_with_alpha (cr, night_glass ? 0.65 : 0.84);
+      cairo_paint (cr);
       cairo_restore (cr);
     }
   } else {
@@ -193,10 +192,10 @@ on_glass_icon_draw (GtkDrawingArea *area,
   cairo_pattern_destroy (body);
 
   /* 3a. Top-left curved lens specular dome */
-  dome = cairo_pattern_create_radial (dw * 0.28, dh * 0.14, 0.0,
-                                      dw * 0.28, dh * 0.14, dw * 0.68);
-  cairo_pattern_add_color_stop_rgba (dome, 0.0, 1.0, 1.0, 1.0, prelight ? 0.52 : 0.40);
-  cairo_pattern_add_color_stop_rgba (dome, 0.45, 1.0, 1.0, 1.0, prelight ? 0.16 : 0.10);
+  dome = cairo_pattern_create_radial (dw * 0.28, dh * 0.10, 0.0,
+                                      dw * 0.28, dh * 0.10, dw * 0.52);
+  cairo_pattern_add_color_stop_rgba (dome, 0.0, 1.0, 1.0, 1.0, prelight ? 0.44 : 0.32);
+  cairo_pattern_add_color_stop_rgba (dome, 0.45, 1.0, 1.0, 1.0, prelight ? 0.12 : 0.08);
   cairo_pattern_add_color_stop_rgba (dome, 1.0, 1.0, 1.0, 1.0, 0.0);
   cairo_set_source (cr, dome);
   cairo_paint (cr);
@@ -214,7 +213,7 @@ on_glass_icon_draw (GtkDrawingArea *area,
   /* 3c. Subtle center contrast pocket for M3E on-container glyph readability */
   backing = cairo_pattern_create_radial (dw * 0.50, dh * 0.53, 0.0,
                                          dw * 0.50, dh * 0.53, dw * 0.36);
-  cairo_pattern_add_color_stop_rgba (backing, 0.0, 0.0, 0.0, 0.0, 0.20);
+  cairo_pattern_add_color_stop_rgba (backing, 0.0, 0.0, 0.0, 0.0, 0.10);
   cairo_pattern_add_color_stop_rgba (backing, 1.0, 0.0, 0.0, 0.0, 0.0);
   cairo_set_source (cr, backing);
   cairo_paint (cr);

@@ -62,6 +62,18 @@ assert "ha_wallpaper_get_tonal_rgb" in glass_card_c
 for tone in ("amber", "rose", "indigo", "teal", "blue", "slate", "clear"):
     assert f".ha-glyph-{tone}" in css, f"Missing M3E glyph class .ha-glyph-{tone}"
 
+for svg in sorted((ROOT / "data" / "icons").rglob("*.svg")):
+    svg_text = svg.read_text(encoding="utf-8")
+    assert "stroke=" not in svg_text, f"Symbolic SVG {svg.name} must use filled geometry, not stroke="
+
+assert "hv-dock-glass" in glass_card_c
+assert "hv-media-accent" in glass_card_c
+assert "hv-voice-accent" in glass_card_c
+assert "cairo_paint (cr);" in glass_card_c
+assert "cairo_paint_with_alpha" not in glass_card_c
+assert "hv-dock-glass" in dash_src
+assert "hv-voice-accent" in dash_src
+
 # Layer-shell exclusive zone contract:
 # - topbar reserves its height so normal Wayland apps never sit under the status bar
 # - dashboard and overlay ignore exclusive zones to keep full-bleed wallpaper/lockscreen

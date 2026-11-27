@@ -12,12 +12,10 @@ struct _HaLayerTopbar {
   GtkWidget *home_btn;
   GtkLabel *home_label;
   GtkWidget *ha_dot;
-  GtkLabel *weather_label;
-  GtkLabel *ha_label;
   GtkWidget *voice_button;
   GtkLabel *voice_label;
+  GtkWidget *sys_btn;
   GtkWidget *wifi_icon;
-  GtkLabel *wifi_label;
   GtkWidget *batt_icon;
   GtkLabel *batt_label;
   HaTopbarActionFunc on_control_center;
@@ -42,14 +40,6 @@ on_voice_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
   (void) button;
   if (topbar->on_voice_clicked != NULL)
     topbar->on_voice_clicked (topbar->user_data);
-}
-
-static void
-on_settings_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
-{
-  (void) button;
-  if (topbar->on_settings_clicked != NULL)
-    topbar->on_settings_clicked (topbar->user_data);
 }
 
 static void
@@ -80,12 +70,13 @@ ha_layer_topbar_new (GtkApplication     *app,
                      gpointer            user_data)
 {
   HaLayerTopbar *topbar = g_new0 (HaLayerTopbar, 1);
-  GtkWidget *bar, *left_box, *right_box, *ha_pill, *ha_box, *weather_pill, *sys_pill, *cc_btn, *set_btn;
+  GtkWidget *bar, *left_box, *right_box, *sys_box;
   gboolean zh = ha_i18n_language_is_zh ();
 
   topbar->on_control_center = on_control_center;
   topbar->on_voice_clicked = on_voice_clicked;
   topbar->on_settings_clicked = on_settings_clicked;
+  (void) on_settings_clicked;
   topbar->user_data = user_data;
 
   topbar->window = GTK_WINDOW (gtk_application_window_new (app));
@@ -137,57 +128,36 @@ ha_layer_topbar_new (GtkApplication     *app,
   right_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_set_valign (right_box, GTK_ALIGN_CENTER);
 
-  weather_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-  gtk_widget_add_css_class (weather_pill, "ha-status-pill");
-  topbar->weather_label = GTK_LABEL (gtk_label_new (zh ? "天气待同步" : "Weather"));
-  gtk_box_append (GTK_BOX (weather_pill), GTK_WIDGET (topbar->weather_label));
-  gtk_box_append (GTK_BOX (right_box), weather_pill);
+  topbar->voice_button = gtk_button_new ();
+  gtk_widget_add_css_class (topbar->voice_button, "ha-pill-button");
+  gtk_widget_add_css_class (topbar->voice_button, "active");
+  topbar->voice_label = GTK_LABEL (gtk_label_new (zh ? "语音助手" : "Voice"));
+  gtk_button_set_child (GTK_BUTTON (topbar->voice_button), GTK_WIDGET (topbar->voice_label));
+  gtk_widget_set_visible (topbar->voice_button, FALSE);
+  g_signal_connect (topbar->voice_button, "clicked", G_CALLBACK (on_voice_button_clicked), topbar);
+  gtk_box_append (GTK_BOX (right_box), topbar->voice_button);
 
-  ha_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  gtk_widget_add_css_class (ha_pill, "ha-status-pill");
-  ha_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+  topbar->sys_btn = gtk_button_new ();
+  gtk_widget_add_css_class (topbar->sys_btn, "ha-pill-button");
+  gtk_widget_add_css_class (topbar->sys_btn, "ha-topbar-sys-btn");
+  sys_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   topbar->ha_dot = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_size_request (topbar->ha_dot, 8, 8);
   gtk_widget_set_valign (topbar->ha_dot, GTK_ALIGN_CENTER);
   gtk_widget_add_css_class (topbar->ha_dot, "ha-status-dot");
-  topbar->ha_label = GTK_LABEL (gtk_label_new (zh ? "HA 等待中" : "HA connecting"));
-  gtk_box_append (GTK_BOX (ha_box), topbar->ha_dot);
-  gtk_box_append (GTK_BOX (ha_box), GTK_WIDGET (topbar->ha_label));
-  gtk_box_append (GTK_BOX (ha_pill), ha_box);
-  gtk_box_append (GTK_BOX (right_box), ha_pill);
-
-  topbar->voice_button = gtk_button_new ();
-  gtk_widget_add_css_class (topbar->voice_button, "ha-pill-button");
-  topbar->voice_label = GTK_LABEL (gtk_label_new (zh ? "语音待命" : "Voice ready"));
-  gtk_button_set_child (GTK_BUTTON (topbar->voice_button), GTK_WIDGET (topbar->voice_label));
-  g_signal_connect (topbar->voice_button, "clicked", G_CALLBACK (on_voice_button_clicked), topbar);
-  gtk_box_append (GTK_BOX (right_box), topbar->voice_button);
-
-  cc_btn = gtk_button_new_with_label (zh ? "控制中心" : "Controls");
-  gtk_widget_add_css_class (cc_btn, "ha-pill-button");
-  g_signal_connect (cc_btn, "clicked", G_CALLBACK (on_cc_button_clicked), topbar);
-  gtk_box_append (GTK_BOX (right_box), cc_btn);
-
-  sys_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-  gtk_widget_add_css_class (sys_pill, "ha-status-pill");
-  gtk_widget_add_css_class (sys_pill, "ha-sys-pill");
   topbar->wifi_icon = gtk_image_new_from_icon_name ("network-wireless-offline-symbolic");
   gtk_image_set_pixel_size (GTK_IMAGE (topbar->wifi_icon), 14);
-  topbar->wifi_label = GTK_LABEL (gtk_label_new ("--"));
   topbar->batt_icon = gtk_image_new_from_icon_name ("battery-full-symbolic");
   gtk_image_set_pixel_size (GTK_IMAGE (topbar->batt_icon), 14);
   topbar->batt_label = GTK_LABEL (gtk_label_new ("--%"));
-  gtk_box_append (GTK_BOX (sys_pill), topbar->wifi_icon);
-  gtk_box_append (GTK_BOX (sys_pill), GTK_WIDGET (topbar->wifi_label));
-  gtk_box_append (GTK_BOX (sys_pill), topbar->batt_icon);
-  gtk_box_append (GTK_BOX (sys_pill), GTK_WIDGET (topbar->batt_label));
-  gtk_box_append (GTK_BOX (right_box), sys_pill);
-
-  set_btn = gtk_button_new_from_icon_name ("emblem-system-symbolic");
-  gtk_widget_add_css_class (set_btn, "ha-pill-button");
-  gtk_widget_set_tooltip_text (set_btn, zh ? "设置" : "Settings");
-  g_signal_connect (set_btn, "clicked", G_CALLBACK (on_settings_button_clicked), topbar);
-  gtk_box_append (GTK_BOX (right_box), set_btn);
+  gtk_box_append (GTK_BOX (sys_box), topbar->ha_dot);
+  gtk_box_append (GTK_BOX (sys_box), topbar->wifi_icon);
+  gtk_box_append (GTK_BOX (sys_box), topbar->batt_icon);
+  gtk_box_append (GTK_BOX (sys_box), GTK_WIDGET (topbar->batt_label));
+  gtk_button_set_child (GTK_BUTTON (topbar->sys_btn), sys_box);
+  gtk_widget_set_tooltip_text (topbar->sys_btn, zh ? "控制中心" : "Control Center");
+  g_signal_connect (topbar->sys_btn, "clicked", G_CALLBACK (on_cc_button_clicked), topbar);
+  gtk_box_append (GTK_BOX (right_box), topbar->sys_btn);
 
   gtk_box_append (GTK_BOX (bar), left_box);
   gtk_box_append (GTK_BOX (bar), right_box);
@@ -242,30 +212,26 @@ ha_layer_topbar_update_status (HaLayerTopbar *topbar,
                                gboolean       voice_active)
 {
   g_return_if_fail (topbar != NULL);
+  (void) weather_text;
 
   if (ha_live)
     gtk_widget_add_css_class (topbar->ha_dot, "connected");
   else
     gtk_widget_remove_css_class (topbar->ha_dot, "connected");
 
-  if (weather_text != NULL && *weather_text != '\0')
-    gtk_label_set_text (topbar->weather_label, weather_text);
-  if (ha_text != NULL && *ha_text != '\0')
-    gtk_label_set_text (topbar->ha_label, ha_text);
+  if (ha_text != NULL && *ha_text != '\0' && topbar->sys_btn != NULL)
+    gtk_widget_set_tooltip_text (topbar->sys_btn, ha_text);
+
   if (voice_text != NULL && *voice_text != '\0')
     gtk_label_set_text (topbar->voice_label, voice_text);
 
-  if (voice_active)
-    gtk_widget_add_css_class (topbar->voice_button, "active");
-  else
-    gtk_widget_remove_css_class (topbar->voice_button, "active");
+  gtk_widget_set_visible (topbar->voice_button, voice_active);
 }
 
 void
 ha_layer_topbar_update_sys (HaLayerTopbar     *topbar,
                             const HaSysStatus *sys)
 {
-  g_autofree char *wifi_txt = NULL;
   g_autofree char *batt_txt = NULL;
 
   g_return_if_fail (topbar != NULL);
@@ -274,13 +240,6 @@ ha_layer_topbar_update_sys (HaLayerTopbar     *topbar,
 
   gtk_image_set_from_icon_name (GTK_IMAGE (topbar->wifi_icon),
                                 ha_sys_status_wifi_icon (sys));
-  if (sys->wifi_connected && sys->wifi_percent >= 0)
-    wifi_txt = g_strdup_printf ("%d%%", sys->wifi_percent);
-  else if (sys->wifi_connected)
-    wifi_txt = g_strdup ("Wi-Fi");
-  else
-    wifi_txt = g_strdup (ha_i18n_language_is_zh () ? "离线" : "Off");
-  gtk_label_set_text (topbar->wifi_label, wifi_txt);
 
   gtk_image_set_from_icon_name (GTK_IMAGE (topbar->batt_icon),
                                 ha_sys_status_battery_icon (sys));

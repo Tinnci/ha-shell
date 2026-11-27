@@ -39,10 +39,10 @@ struct _HaLayerDashboard {
   GtkLabel *weather_loc;
   GtkLabel *weather_temp;
   GtkLabel *weather_hint;
+  GtkImage *weather_m_cond_icon;
   GtkLabel *weather_m_cond;
   GtkLabel *weather_m_hum;
   GtkLabel *weather_m_aqi;
-  GtkLabel *weather_m_state;
 
   /* Page 1: Bento Hero My Home */
   GtkLabel *home_title;
@@ -292,18 +292,9 @@ on_photo_thumb_draw (GtkDrawingArea *area,
   cairo_restore (cr);
 
   ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, HA_RADIUS_HERO);
-  cairo_set_source_rgba (cr, 0.91, 0.95, 1.0, 0.36);
+  cairo_set_source_rgba (cr, 0.95, 0.97, 1.0, 0.22);
   cairo_set_line_width (cr, 1.0);
   cairo_stroke (cr);
-
-  double glint_inset = MIN (HA_RADIUS_HERO * 1.15, w * 0.45);
-  if (w > glint_inset * 2.0 + 4.0) {
-    cairo_move_to (cr, glint_inset, 1.5);
-    cairo_line_to (cr, w - glint_inset, 1.5);
-    cairo_set_source_rgba (cr, 0.97, 0.99, 1.0, 0.46);
-    cairo_set_line_width (cr, 1.0);
-    cairo_stroke (cr);
-  }
 }
 
 static void
@@ -465,6 +456,22 @@ on_open_controls_cb (GtkButton *btn, HaLayerDashboard *dash)
   (void) btn;
   if (dash->on_open_controls != NULL)
     dash->on_open_controls (dash->user_data);
+}
+
+static void
+on_open_wallpaper_cb (GtkButton *btn, HaLayerDashboard *dash)
+{
+  (void) btn;
+  if (dash->on_open_wallpaper != NULL)
+    dash->on_open_wallpaper (dash->user_data);
+}
+
+static void
+on_mini_pwr_clicked (GtkButton *btn, HaLayerDashboard *dash)
+{
+  int idx = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (btn), "ha-mini-index"));
+  if (idx >= 0 && idx < 2 && dash->home_minis[idx].payload != NULL)
+    dispatch_card_action (dash, dash->home_minis[idx].wrapper, dash->home_minis[idx].payload);
 }
 
 static JsonNode *
@@ -704,7 +711,7 @@ on_dashboard_dir_changed (GFileMonitor      *monitor,
 }
 
 static GtkWidget *
-make_metric_col (const char *icon_name, GtkLabel **out_value, const char *cap_text)
+make_metric_col (const char *icon_name, GtkImage **out_icon, GtkLabel **out_value, const char *cap_text)
 {
   GtkWidget *col = gtk_box_new (GTK_ORIENTATION_VERTICAL, 3);
   GtkWidget *ic = gtk_image_new_from_icon_name (icon_name);
@@ -719,6 +726,8 @@ make_metric_col (const char *icon_name, GtkLabel **out_value, const char *cap_te
   gtk_box_append (GTK_BOX (col), ic);
   gtk_box_append (GTK_BOX (col), GTK_WIDGET (val));
   gtk_box_append (GTK_BOX (col), GTK_WIDGET (cap));
+  if (out_icon != NULL)
+    *out_icon = GTK_IMAGE (ic);
   *out_value = val;
   return col;
 }
@@ -766,23 +775,24 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_widget_set_hexpand (page, TRUE);
   gtk_widget_set_vexpand (page, TRUE);
 
+  gtk_box_set_homogeneous (GTK_BOX (hero_row), TRUE);
+
   /* Column 1: Weather Glass Widget */
   GtkWidget *w_inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
   GtkWidget *w_top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   GtkWidget *w_metrics = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
   dash->weather_icon = GTK_IMAGE (gtk_image_new_from_icon_name ("kukui-weather-sunny-symbolic"));
   gtk_image_set_pixel_size (dash->weather_icon, 22);
-  dash->weather_loc = make_label (zh ? "实时天气" : "Weather", "bento-card-head", PANGO_ELLIPSIZE_END, FALSE);
+  dash->weather_loc = make_label (zh ? "室外天气" : "Outdoor Weather", "bento-card-head", PANGO_ELLIPSIZE_END, FALSE);
   gtk_box_append (GTK_BOX (w_top), GTK_WIDGET (dash->weather_icon));
   gtk_box_append (GTK_BOX (w_top), GTK_WIDGET (dash->weather_loc));
   dash->weather_temp = make_label ("--°", "hv-weather-temp", PANGO_ELLIPSIZE_END, FALSE);
   dash->weather_hint = make_label ("", "bento-card-meta", PANGO_ELLIPSIZE_END, FALSE);
   gtk_widget_set_vexpand (GTK_WIDGET (dash->weather_hint), TRUE);
 
-  gtk_box_append (GTK_BOX (w_metrics), make_metric_col ("kukui-weather-sunny-symbolic", &dash->weather_m_cond, zh ? "天气" : "Sky"));
-  gtk_box_append (GTK_BOX (w_metrics), make_metric_col ("weather-showers-symbolic", &dash->weather_m_hum, zh ? "湿度" : "Hum"));
-  gtk_box_append (GTK_BOX (w_metrics), make_metric_col ("weather-windy-symbolic", &dash->weather_m_aqi, "AQI"));
-  gtk_box_append (GTK_BOX (w_metrics), make_metric_col ("kukui-status-ok-symbolic", &dash->weather_m_state, zh ? "建议" : "Tip"));
+  gtk_box_append (GTK_BOX (w_metrics), make_metric_col ("kukui-weather-sunny-symbolic", &dash->weather_m_cond_icon, &dash->weather_m_cond, zh ? "天气" : "Sky"));
+  gtk_box_append (GTK_BOX (w_metrics), make_metric_col ("weather-showers-symbolic", NULL, &dash->weather_m_hum, zh ? "湿度" : "Humidity"));
+  gtk_box_append (GTK_BOX (w_metrics), make_metric_col ("weather-windy-symbolic", NULL, &dash->weather_m_aqi, zh ? "空气质量" : "AQI"));
 
   gtk_widget_add_css_class (w_inner, "hv-hero-pad");
   gtk_box_append (GTK_BOX (w_inner), w_top);
@@ -791,7 +801,8 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (w_inner), w_metrics);
   GtkWidget *w_card = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, w_inner);
   gtk_widget_set_hexpand (w_card, TRUE);
-  gtk_widget_set_size_request (w_card, 350, 290);
+  gtk_widget_set_vexpand (w_card, TRUE);
+  gtk_widget_set_size_request (w_card, -1, 304);
 
   /* Column 2: My Home Glass Widget */
   GtkWidget *h_inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
@@ -834,33 +845,43 @@ build_bento_page (HaLayerDashboard *dash)
   for (int i = 0; i < 2; i++) {
     GtkWidget *m_inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
     GtkWidget *m_top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
-    GtkWidget *m_pwr = gtk_image_new_from_icon_name ("kukui-power-symbolic");
-    GtkWidget *m_more = gtk_button_new_from_icon_name ("open-menu-symbolic");
+    GtkWidget *m_bot = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *m_pwr = gtk_button_new_from_icon_name ("kukui-power-symbolic");
+    GtkWidget *m_more = gtk_button_new_from_icon_name ("view-more-symbolic");
     GtkWidget *m_wrap;
     GtkGesture *click = gtk_gesture_click_new ();
 
     gtk_widget_add_css_class (m_inner, "hv-mini-pad");
     dash->home_minis[i].icon = GTK_IMAGE (gtk_image_new_from_icon_name ("kukui-light-symbolic"));
-    gtk_image_set_pixel_size (dash->home_minis[i].icon, 16);
-    gtk_image_set_pixel_size (GTK_IMAGE (m_pwr), 14);
-    gtk_widget_set_hexpand (m_pwr, TRUE);
-    gtk_widget_set_halign (m_pwr, GTK_ALIGN_END);
+    gtk_image_set_pixel_size (dash->home_minis[i].icon, 18);
+    gtk_widget_set_hexpand (GTK_WIDGET (dash->home_minis[i].icon), TRUE);
+    gtk_widget_set_halign (GTK_WIDGET (dash->home_minis[i].icon), GTK_ALIGN_START);
+
+    gtk_widget_add_css_class (m_pwr, "hv-mini-pwr-btn");
+    g_object_set_data (G_OBJECT (m_pwr), "ha-mini-index", GINT_TO_POINTER (i));
+    g_signal_connect (m_pwr, "clicked", G_CALLBACK (on_mini_pwr_clicked), dash);
+    gtk_box_append (GTK_BOX (m_top), GTK_WIDGET (dash->home_minis[i].icon));
+    gtk_box_append (GTK_BOX (m_top), m_pwr);
+
+    dash->home_minis[i].title = make_label ("--", "bento-card-meta", PANGO_ELLIPSIZE_END, FALSE);
+    gtk_widget_set_vexpand (GTK_WIDGET (dash->home_minis[i].title), TRUE);
+    gtk_widget_set_valign (GTK_WIDGET (dash->home_minis[i].title), GTK_ALIGN_END);
+
+    dash->home_minis[i].value = make_label ("--", "bento-metric-cap", PANGO_ELLIPSIZE_END, FALSE);
     gtk_widget_add_css_class (m_more, "bento-detail-btn");
     g_object_set_data (G_OBJECT (m_more), "ha-mini-index", GINT_TO_POINTER (i));
     g_signal_connect (m_more, "clicked", G_CALLBACK (on_mini_detail_clicked), dash);
     dash->home_minis[i].detail_btn = m_more;
-    gtk_box_append (GTK_BOX (m_top), GTK_WIDGET (dash->home_minis[i].icon));
-    gtk_box_append (GTK_BOX (m_top), m_pwr);
-    gtk_box_append (GTK_BOX (m_top), m_more);
+    gtk_box_append (GTK_BOX (m_bot), GTK_WIDGET (dash->home_minis[i].value));
+    gtk_box_append (GTK_BOX (m_bot), m_more);
 
-    dash->home_minis[i].title = make_label ("--", "bento-card-meta", PANGO_ELLIPSIZE_END, FALSE);
-    dash->home_minis[i].value = make_label ("--", "bento-metric-cap", PANGO_ELLIPSIZE_END, FALSE);
     gtk_box_append (GTK_BOX (m_inner), m_top);
     gtk_box_append (GTK_BOX (m_inner), GTK_WIDGET (dash->home_minis[i].title));
-    gtk_box_append (GTK_BOX (m_inner), GTK_WIDGET (dash->home_minis[i].value));
+    gtk_box_append (GTK_BOX (m_inner), m_bot);
 
     m_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_MINI_TILE, m_inner);
-    gtk_widget_set_size_request (m_wrap, -1, 78);
+    gtk_widget_add_css_class (m_wrap, "hv-mini-tile");
+    gtk_widget_set_size_request (m_wrap, -1, 88);
     g_object_set_data (G_OBJECT (m_wrap), "ha-mini-index", GINT_TO_POINTER (i));
     g_signal_connect (click, "released", G_CALLBACK (on_mini_tile_clicked), dash);
     gtk_widget_add_controller (m_wrap, GTK_EVENT_CONTROLLER (click));
@@ -884,16 +905,17 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (h_inner), h_footer);
   GtkWidget *h_card = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, h_inner);
   gtk_widget_set_hexpand (h_card, TRUE);
-  gtk_widget_set_size_request (h_card, 350, 290);
+  gtk_widget_set_vexpand (h_card, TRUE);
+  gtk_widget_set_size_request (h_card, -1, 304);
 
   /* Column 3: Top Photo Card + Bottom Dual Square Tiles (Media + Voice) */
   GtkWidget *right_col = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
   gtk_widget_set_hexpand (right_col, TRUE);
-  gtk_widget_set_size_request (right_col, 340, 290);
+  gtk_widget_set_vexpand (right_col, TRUE);
+  gtk_widget_set_size_request (right_col, -1, 304);
 
   GtkWidget *photo_overlay = gtk_overlay_new ();
   GtkWidget *photo_labels = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
-  GtkWidget *photo_wrap;
   GtkGesture *photo_tap = gtk_gesture_click_new ();
 
   dash->photo_area = gtk_drawing_area_new ();
@@ -901,19 +923,22 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_widget_set_vexpand (dash->photo_area, TRUE);
   gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (dash->photo_area), on_photo_thumb_draw, dash, NULL);
   gtk_widget_set_valign (photo_labels, GTK_ALIGN_END);
-  gtk_widget_set_margin_start (photo_labels, 14);
+  gtk_widget_set_margin_start (photo_labels, 16);
   gtk_widget_set_margin_bottom (photo_labels, 12);
   gtk_box_append (GTK_BOX (photo_labels), GTK_WIDGET (make_label (zh ? "回忆" : "Memories", "bento-metric-cap", PANGO_ELLIPSIZE_END, FALSE)));
   gtk_box_append (GTK_BOX (photo_labels), GTK_WIDGET (make_label (zh ? "桌面壁纸与相册" : "Wallpaper & Photos", "bento-card-head", PANGO_ELLIPSIZE_END, FALSE)));
   gtk_overlay_set_child (GTK_OVERLAY (photo_overlay), dash->photo_area);
   gtk_overlay_add_overlay (GTK_OVERLAY (photo_overlay), photo_labels);
-  photo_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, photo_overlay);
-  gtk_widget_set_size_request (photo_wrap, 340, 136);
+  gtk_widget_set_overflow (photo_overlay, GTK_OVERFLOW_HIDDEN);
+  gtk_widget_set_hexpand (photo_overlay, TRUE);
+  gtk_widget_set_vexpand (photo_overlay, TRUE);
+  gtk_widget_set_size_request (photo_overlay, -1, 144);
   g_signal_connect (photo_tap, "released", G_CALLBACK (on_photo_card_released), dash);
-  gtk_widget_add_controller (photo_wrap, GTK_EVENT_CONTROLLER (photo_tap));
+  gtk_widget_add_controller (photo_overlay, GTK_EVENT_CONTROLLER (photo_tap));
 
   GtkWidget *sub_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
   gtk_box_set_homogeneous (GTK_BOX (sub_row), TRUE);
+  gtk_widget_set_vexpand (sub_row, TRUE);
 
   /* Media square card */
   GtkWidget *m_card_in = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
@@ -926,7 +951,7 @@ build_bento_page (HaLayerDashboard *dash)
   dash->media_mini_state = make_label (zh ? "空闲" : "Idle", "bento-card-meta", PANGO_ELLIPSIZE_END, FALSE);
   gtk_widget_set_vexpand (GTK_WIDGET (dash->media_mini_state), TRUE);
   dash->media_mini_btn = gtk_button_new_from_icon_name ("kukui-play-symbolic");
-  gtk_widget_add_css_class (dash->media_mini_btn, "bento-action-btn");
+  gtk_widget_add_css_class (dash->media_mini_btn, "hv-media-play-btn");
   gtk_widget_set_halign (dash->media_mini_btn, GTK_ALIGN_START);
   g_signal_connect (dash->media_mini_btn, "clicked", G_CALLBACK (on_media_mini_btn_clicked), dash);
   gtk_box_append (GTK_BOX (m_card_top), GTK_WIDGET (gtk_image_new_from_icon_name ("kukui-media-symbolic")));
@@ -934,9 +959,10 @@ build_bento_page (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (m_card_in), m_card_top);
   gtk_box_append (GTK_BOX (m_card_in), GTK_WIDGET (dash->media_mini_state));
   gtk_box_append (GTK_BOX (m_card_in), dash->media_mini_btn);
-  m_card_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, m_card_in);
+  m_card_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_CARD, m_card_in);
   gtk_widget_add_css_class (m_card_wrap, "hv-media-accent");
-  gtk_widget_set_size_request (m_card_wrap, 163, 140);
+  gtk_widget_set_vexpand (m_card_wrap, TRUE);
+  gtk_widget_set_size_request (m_card_wrap, -1, 146);
   g_signal_connect (media_tap, "released", G_CALLBACK (on_media_mini_card_released), dash);
   gtk_widget_add_controller (m_card_wrap, GTK_EVENT_CONTROLLER (media_tap));
 
@@ -948,35 +974,36 @@ build_bento_page (HaLayerDashboard *dash)
 
   gtk_widget_add_css_class (v_card_in, "hv-mini-pad");
   gtk_box_append (GTK_BOX (v_card_top), GTK_WIDGET (gtk_image_new_from_icon_name ("kukui-mic-symbolic")));
-  gtk_box_append (GTK_BOX (v_card_top), GTK_WIDGET (make_label (zh ? "语音" : "Voice", "bento-card-head", PANGO_ELLIPSIZE_END, FALSE)));
-  dash->voice_mini_state = make_label (zh ? "待命 · 轻触呼出" : "Ready · Tap", "bento-card-meta", PANGO_ELLIPSIZE_END, TRUE);
+  gtk_box_append (GTK_BOX (v_card_top), GTK_WIDGET (make_label (zh ? "语音助手" : "Voice", "bento-card-head", PANGO_ELLIPSIZE_END, FALSE)));
+  dash->voice_mini_state = make_label (zh ? "待命 · 轻触唤醒" : "Ready · Tap to talk", "bento-card-meta", PANGO_ELLIPSIZE_END, TRUE);
   gtk_widget_set_vexpand (GTK_WIDGET (dash->voice_mini_state), TRUE);
   gtk_box_append (GTK_BOX (v_card_in), v_card_top);
   gtk_box_append (GTK_BOX (v_card_in), GTK_WIDGET (dash->voice_mini_state));
-  gtk_box_append (GTK_BOX (v_card_in), GTK_WIDGET (make_label ("Wyoming", "bento-metric-cap", PANGO_ELLIPSIZE_END, FALSE)));
-  v_card_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_HERO, v_card_in);
-  gtk_widget_set_size_request (v_card_wrap, 163, 140);
+  gtk_box_append (GTK_BOX (v_card_in), GTK_WIDGET (make_label (zh ? "本地语音助手" : "Voice Assistant", "bento-metric-cap", PANGO_ELLIPSIZE_END, FALSE)));
+  v_card_wrap = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_CARD, v_card_in);
+  gtk_widget_add_css_class (v_card_wrap, "hv-voice-accent");
+  gtk_widget_set_vexpand (v_card_wrap, TRUE);
+  gtk_widget_set_size_request (v_card_wrap, -1, 146);
   g_signal_connect (voice_tap, "released", G_CALLBACK (on_voice_card_released), dash);
   gtk_widget_add_controller (v_card_wrap, GTK_EVENT_CONTROLLER (voice_tap));
 
   gtk_box_append (GTK_BOX (sub_row), m_card_wrap);
   gtk_box_append (GTK_BOX (sub_row), v_card_wrap);
-  gtk_box_append (GTK_BOX (right_col), photo_wrap);
+  gtk_box_append (GTK_BOX (right_col), photo_overlay);
   gtk_box_append (GTK_BOX (right_col), sub_row);
 
   gtk_box_append (GTK_BOX (hero_row), w_card);
   gtk_box_append (GTK_BOX (hero_row), h_card);
   gtk_box_append (GTK_BOX (hero_row), right_col);
 
-  /* Quick Shortcuts Row inspired by HomeView-Pro8 desktop */
-  GtkWidget *shortcuts = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 24);
+  /* Quick Shortcuts Row (unique utilities complementing the Dock) */
+  GtkWidget *shortcuts = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 32);
   gtk_widget_set_halign (shortcuts, GTK_ALIGN_CENTER);
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "user-home-symbolic", zh ? "全部设备" : "Devices", "badge-amber", G_CALLBACK (on_scroll_page_clicked), dash, 2));
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "audio-x-generic-symbolic", zh ? "媒体中心" : "Media", "badge-rose", G_CALLBACK (on_scroll_page_clicked), dash, 0));
   gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "preferences-system-time-symbolic", zh ? "待机表盘" : "Standby", "badge-indigo", G_CALLBACK (on_open_standby_cb), dash, -1));
   gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "audio-input-microphone-symbolic", zh ? "语音助手" : "Voice", "badge-teal", G_CALLBACK (on_open_voice_cb), dash, -1));
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "emblem-system-symbolic", zh ? "系统设置" : "Settings", "badge-slate", G_CALLBACK (on_open_settings_cb), dash, -1));
-  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "view-grid-symbolic", zh ? "应用" : "Apps", "badge-blue", G_CALLBACK (on_open_apps_cb), dash, -1));
+  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "preferences-other-symbolic", zh ? "控制中心" : "Controls", "badge-blue", G_CALLBACK (on_open_controls_cb), dash, -1));
+  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "image-x-generic-symbolic", zh ? "壁纸外观" : "Wallpaper", "badge-amber", G_CALLBACK (on_open_wallpaper_cb), dash, -1));
+  gtk_box_append (GTK_BOX (shortcuts), make_shortcut_tile (dash, "kukui-sensor-symbolic", zh ? "系统状态" : "Status", "badge-slate", G_CALLBACK (on_scroll_page_clicked), dash, 3));
 
   gtk_box_append (GTK_BOX (page), hero_row);
   gtk_box_append (GTK_BOX (page), shortcuts);
@@ -1213,18 +1240,17 @@ ha_layer_dashboard_new (GtkApplication             *app,
 
   dock_wrap = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
   gtk_widget_set_halign (dock_wrap, GTK_ALIGN_CENTER);
-  dock_inner = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  dock_inner = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 18);
   gtk_widget_add_css_class (dock_inner, "hv-dock-inner");
 
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "go-home-symbolic", zh ? "主页 Bento" : "Home Bento", "badge-amber", G_CALLBACK (on_scroll_page_clicked), dash, 1));
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "view-grid-symbolic", zh ? "全部房间" : "Rooms", "badge-teal", G_CALLBACK (on_scroll_page_clicked), dash, 2));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "audio-x-generic-symbolic", zh ? "媒体播放" : "Media", "badge-rose", G_CALLBACK (on_scroll_page_clicked), dash, 0));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "audio-x-generic-symbolic", zh ? "媒体中心" : "Media", "badge-rose", G_CALLBACK (on_scroll_page_clicked), dash, 0));
   gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "view-app-grid-symbolic", zh ? "应用与多任务" : "Apps & Recents", "badge-blue", G_CALLBACK (on_open_apps_cb), dash, -1));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "preferences-system-time-symbolic", zh ? "待机表盘" : "Standby Clock", "badge-indigo", G_CALLBACK (on_open_standby_cb), dash, -1));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "preferences-other-symbolic", zh ? "控制中心" : "Controls", "badge-blue", G_CALLBACK (on_open_controls_cb), dash, -1));
-  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "emblem-system-symbolic", zh ? "设置" : "Settings", "badge-slate", G_CALLBACK (on_open_settings_cb), dash, -1));
+  gtk_box_append (GTK_BOX (dock_inner), make_dock_icon (dash, "emblem-system-symbolic", zh ? "系统设置" : "Settings", "badge-slate", G_CALLBACK (on_open_settings_cb), dash, -1));
 
   dock_glass = ha_glass_wrap (dash->wallpaper, dash->root_overlay, HA_RADIUS_DOCK, dock_inner);
+  gtk_widget_add_css_class (dock_glass, "hv-dock-glass");
   gtk_widget_set_vexpand (dock_wrap, FALSE);
   gtk_widget_set_vexpand (dock_glass, FALSE);
   gtk_widget_set_valign (dock_glass, GTK_ALIGN_CENTER);
@@ -1378,6 +1404,30 @@ parse_two_segments (const char *detail, char *first_out, gsize fsz, char *second
 }
 
 static void
+strip_metric_prefix (const char *src, char *out, gsize out_sz)
+{
+  static const char *const PREFIXES[] = {
+    "湿度 ", "湿度:", "湿度：",
+    "Humidity ", "Humidity:",
+    "AQI ", "AQI:",
+    "目标 ", "Target ",
+  };
+  const char *p = src != NULL ? src : "--";
+
+  for (guint i = 0; i < G_N_ELEMENTS (PREFIXES); i++) {
+    gsize plen = strlen (PREFIXES[i]);
+    if (g_str_has_prefix (p, PREFIXES[i])) {
+      p += plen;
+      break;
+    }
+  }
+  g_strlcpy (out, p, out_sz);
+  g_strstrip (out);
+  if (*out == '\0')
+    g_strlcpy (out, "--", out_sz);
+}
+
+static void
 update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
 {
   JsonObject *weather = ha_dashboard_object (root, "weather");
@@ -1394,16 +1444,21 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
     const char *wdet = ha_dashboard_string (weather, "detail");
     const char *whint = ha_dashboard_string (weather, "hint");
     char seg1[64] = {0}, seg2[64] = {0};
+    char hum_val[64] = {0}, aqi_val[64] = {0};
+    const char *icon_final = *wicon ? wicon : "kukui-weather-sunny-symbolic";
 
     parse_two_segments (wdet, seg1, sizeof (seg1), seg2, sizeof (seg2));
-    gtk_image_set_from_icon_name (dash->weather_icon, *wicon ? wicon : "kukui-weather-sunny-symbolic");
-    gtk_label_set_text (dash->weather_loc, *wcond ? wcond : (zh ? "实时天气" : "Weather"));
+    strip_metric_prefix (seg1, hum_val, sizeof (hum_val));
+    strip_metric_prefix (seg2, aqi_val, sizeof (aqi_val));
+    gtk_image_set_from_icon_name (dash->weather_icon, icon_final);
+    if (dash->weather_m_cond_icon != NULL)
+      gtk_image_set_from_icon_name (dash->weather_m_cond_icon, icon_final);
+    gtk_label_set_text (dash->weather_loc, zh ? "室外天气" : "Outdoor Weather");
     gtk_label_set_text (dash->weather_temp, *wtemp ? wtemp : "--°");
     gtk_label_set_text (dash->weather_hint, *whint ? whint : wdet);
     gtk_label_set_text (dash->weather_m_cond, *wcond ? wcond : "--");
-    gtk_label_set_text (dash->weather_m_hum, *seg1 ? seg1 : "--");
-    gtk_label_set_text (dash->weather_m_aqi, *seg2 ? seg2 : "--");
-    gtk_label_set_text (dash->weather_m_state, ha_dashboard_bool (weather, "available") ? (zh ? "同步" : "Live") : "--");
+    gtk_label_set_text (dash->weather_m_hum, hum_val);
+    gtk_label_set_text (dash->weather_m_aqi, aqi_val);
   }
 
   if (room != NULL) {
@@ -1411,14 +1466,16 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
     const char *rtemp = ha_dashboard_string (room, "temperature");
     const char *rdet = ha_dashboard_string (room, "detail");
     char seg1[64] = {0}, seg2[64] = {0};
+    char hum_val[64] = {0};
     g_autofree char *heading = *rtitle
       ? g_strdup_printf ("%s · %s", zh ? "我的家" : "My Home", rtitle)
       : g_strdup (zh ? "我的家" : "My Home");
 
     parse_two_segments (rdet, seg1, sizeof (seg1), seg2, sizeof (seg2));
+    strip_metric_prefix (seg1, hum_val, sizeof (hum_val));
     gtk_label_set_text (dash->home_title, heading);
     gtk_label_set_text (dash->home_temp, *rtemp ? rtemp : "--°");
-    gtk_label_set_text (dash->home_hum, *seg1 ? seg1 : "--%");
+    gtk_label_set_text (dash->home_hum, hum_val);
     if (*seg2) {
       g_autofree char *view_txt = g_strdup_printf ("%s · %s", zh ? "查看你的家" : "View Home", seg2);
       gtk_label_set_text (dash->home_target, view_txt);
@@ -1472,9 +1529,12 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
     const char *m_det = ha_dashboard_string (media_card, "detail");
     JsonArray *m_acts = ha_dashboard_array (media_card, "actions");
     GtkWidget *child;
+    g_autofree char *mini_state_txt = (*m_det != '\0' && *m_val != '\0')
+      ? g_strdup_printf ("%s · %s", m_val, m_det)
+      : g_strdup (*m_val ? m_val : "--");
 
     gtk_label_set_text (dash->media_mini_title, *m_title ? m_title : "Media");
-    gtk_label_set_text (dash->media_mini_state, *m_val ? m_val : "--");
+    gtk_label_set_text (dash->media_mini_state, mini_state_txt);
     gtk_label_set_text (dash->media_hero_title, *m_title ? m_title : "Media");
     gtk_label_set_text (dash->media_hero_state, *m_val ? m_val : "--");
     gtk_label_set_text (dash->media_hero_detail, *m_det ? m_det : "");
@@ -1579,8 +1639,12 @@ ha_layer_dashboard_update_diagnostics (HaLayerDashboard *dash, const HaStatusMod
   if (dash == NULL || dash->diag_grid == NULL || model == NULL)
     return;
 
-  if (dash->voice_mini_state != NULL && model->voice.summary != NULL)
-    gtk_label_set_text (dash->voice_mini_state, model->voice.summary);
+  if (dash->voice_mini_state != NULL && model->voice.summary != NULL) {
+    if (strstr (model->voice.summary, "ASR") != NULL || strstr (model->voice.summary, "待命") != NULL)
+      gtk_label_set_text (dash->voice_mini_state, zh ? "待命 · 轻触唤醒" : "Ready · Tap to talk");
+    else
+      gtk_label_set_text (dash->voice_mini_state, model->voice.summary);
+  }
 
   gtk_flow_box_remove_all (dash->diag_grid);
 

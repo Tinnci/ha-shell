@@ -60,6 +60,7 @@ on_glass_draw (GtkDrawingArea *area,
   cairo_surface_t *glass;
   cairo_pattern_t *wash;
   gboolean is_active, is_unavail, is_pending, night_glass;
+  gboolean is_dock, is_media, is_voice, is_mini;
 
   if (w < 4 || h < 4)
     return;
@@ -67,6 +68,10 @@ on_glass_draw (GtkDrawingArea *area,
   is_active = gtk_widget_has_css_class (ctx->overlay, "active");
   is_unavail = gtk_widget_has_css_class (ctx->overlay, "unavailable");
   is_pending = gtk_widget_has_css_class (ctx->overlay, "pending");
+  is_dock = gtk_widget_has_css_class (ctx->overlay, "hv-dock-glass");
+  is_media = gtk_widget_has_css_class (ctx->overlay, "hv-media-accent");
+  is_voice = gtk_widget_has_css_class (ctx->overlay, "hv-voice-accent");
+  is_mini = gtk_widget_has_css_class (ctx->overlay, "hv-mini-tile");
   night_glass = ctx->wp != NULL && ha_wallpaper_get_night_glass (ctx->wp);
 
   cairo_save (cr);
@@ -96,7 +101,7 @@ on_glass_draw (GtkDrawingArea *area,
       cairo_scale (cr, (double) rw / (double) gw, (double) rh / (double) gh);
       cairo_set_source_surface (cr, glass, 0, 0);
       cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
-      cairo_paint_with_alpha (cr, night_glass ? 0.52 : 0.68);
+      cairo_paint (cr);
       cairo_restore (cr);
     }
   } else {
@@ -116,19 +121,60 @@ on_glass_draw (GtkDrawingArea *area,
   } else if (is_unavail) {
     cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.06, 0.07, 0.10, 0.64);
     cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.04, 0.05, 0.08, 0.70);
+  } else if (is_media) {
+    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.88, 0.28, 0.52, night_glass ? 0.54 : 0.66);
+    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.62, 0.14, 0.36, night_glass ? 0.44 : 0.54);
+    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.30, 0.07, 0.19, night_glass ? 0.66 : 0.74);
+  } else if (is_voice) {
+    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.48, 0.42, 0.94, night_glass ? 0.50 : 0.60);
+    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.30, 0.24, 0.74, night_glass ? 0.40 : 0.48);
+    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.15, 0.12, 0.44, night_glass ? 0.62 : 0.70);
+  } else if (is_dock) {
+    double dr0, dg0, db0, dr1, dg1, db1, dr2, dg2, db2;
+    if (night_glass) {
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.22, &dr0, &dg0, &db0);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.16, &dr1, &dg1, &db1);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.12, &dr2, &dg2, &db2);
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, dr0, dg0, db0, 0.50);
+      cairo_pattern_add_color_stop_rgba (wash, 0.5, dr1, dg1, db1, 0.38);
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, dr2, dg2, db2, 0.52);
+    } else {
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.16, 0.94, &dr0, &dg0, &db0);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.16, 0.88, &dr1, &dg1, &db1);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.16, 0.82, &dr2, &dg2, &db2);
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, dr0, dg0, db0, 0.28);
+      cairo_pattern_add_color_stop_rgba (wash, 0.5, dr1, dg1, db1, 0.18);
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, dr2, dg2, db2, 0.24);
+    }
+  } else if (is_mini) {
+    double mr0, mg0, mb0, mr1, mg1, mb1;
+    if (night_glass) {
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.18, &mr0, &mg0, &mb0);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.12, &mr1, &mg1, &mb1);
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, mr0, mg0, mb0, 0.36);
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, mr1, mg1, mb1, 0.42);
+    } else {
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.12, 0.94, &mr0, &mg0, &mb0);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.12, 0.84, &mr1, &mg1, &mb1);
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, mr0, mg0, mb0, 0.18);
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, mr1, mg1, mb1, 0.10);
+    }
   } else {
     double sr0, sg0, sb0, sr1, sg1, sb1, sr2, sg2, sb2;
-    ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.13, &sr0, &sg0, &sb0);
-    ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.10, &sr1, &sg1, &sb1);
-    ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.08, &sr2, &sg2, &sb2);
     if (night_glass) {
-      cairo_pattern_add_color_stop_rgba (wash, 0.0, sr0, sg0, sb0, 0.56);
-      cairo_pattern_add_color_stop_rgba (wash, 0.5, sr1, sg1, sb1, 0.40);
-      cairo_pattern_add_color_stop_rgba (wash, 1.0, sr2, sg2, sb2, 0.58);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.12, &sr0, &sg0, &sb0);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.09, &sr1, &sg1, &sb1);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.07, &sr2, &sg2, &sb2);
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, sr0, sg0, sb0, 0.58);
+      cairo_pattern_add_color_stop_rgba (wash, 0.5, sr1, sg1, sb1, 0.44);
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, sr2, sg2, sb2, 0.60);
     } else {
-      cairo_pattern_add_color_stop_rgba (wash, 0.0, sr0, sg0, sb0, 0.42);
-      cairo_pattern_add_color_stop_rgba (wash, 0.5, sr1, sg1, sb1, 0.26);
-      cairo_pattern_add_color_stop_rgba (wash, 1.0, sr2, sg2, sb2, 0.44);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.14, 0.90, &sr0, &sg0, &sb0);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.16, 0.20, &sr1, &sg1, &sb1);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.09, &sr2, &sg2, &sb2);
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, sr0, sg0, sb0, 0.20);
+      cairo_pattern_add_color_stop_rgba (wash, 0.45, sr1, sg1, sb1, 0.20);
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, sr2, sg2, sb2, 0.38);
     }
   }
   cairo_set_source (cr, wash);
@@ -146,14 +192,34 @@ on_glass_draw (GtkDrawingArea *area,
     cairo_set_source_rgba (cr, br, bg_c, bb, 0.84);
   } else if (is_unavail) {
     cairo_set_source_rgba (cr, 0.91, 0.95, 1.0, 0.18);
+  } else if (is_media) {
+    cairo_pattern_t *rim = cairo_pattern_create_linear (0.0, 0.0, w, h);
+    cairo_pattern_add_color_stop_rgba (rim, 0.0, 1.0, 0.88, 0.94, 0.72);
+    cairo_pattern_add_color_stop_rgba (rim, 0.48, 0.96, 0.74, 0.84, 0.22);
+    cairo_pattern_add_color_stop_rgba (rim, 1.0, 1.0, 0.68, 0.80, 0.54);
+    cairo_set_source (cr, rim);
+    cairo_pattern_destroy (rim);
+  } else if (is_voice) {
+    cairo_pattern_t *rim = cairo_pattern_create_linear (0.0, 0.0, w, h);
+    cairo_pattern_add_color_stop_rgba (rim, 0.0, 0.94, 0.93, 1.0, 0.72);
+    cairo_pattern_add_color_stop_rgba (rim, 0.48, 0.84, 0.80, 1.0, 0.22);
+    cairo_pattern_add_color_stop_rgba (rim, 1.0, 0.76, 0.72, 1.0, 0.54);
+    cairo_set_source (cr, rim);
+    cairo_pattern_destroy (rim);
   } else {
     double rr, rg, rb;
     double s = night_glass ? 0.72 : 1.0;
     cairo_pattern_t *rim = cairo_pattern_create_linear (0.0, 0.0, w, h);
     ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.42, 0.84, &rr, &rg, &rb);
-    cairo_pattern_add_color_stop_rgba (rim, 0.0, 0.98, 0.99, 1.0, 0.64 * s);
-    cairo_pattern_add_color_stop_rgba (rim, 0.48, 0.90, 0.94, 1.0, 0.16 * s);
-    cairo_pattern_add_color_stop_rgba (rim, 1.0, rr, rg, rb, 0.42 * s);
+    if (is_dock && !night_glass) {
+      cairo_pattern_add_color_stop_rgba (rim, 0.0, 0.99, 0.99, 1.0, 0.74);
+      cairo_pattern_add_color_stop_rgba (rim, 0.48, 0.92, 0.95, 1.0, 0.24);
+      cairo_pattern_add_color_stop_rgba (rim, 1.0, rr, rg, rb, 0.48);
+    } else {
+      cairo_pattern_add_color_stop_rgba (rim, 0.0, 0.98, 0.99, 1.0, 0.64 * s);
+      cairo_pattern_add_color_stop_rgba (rim, 0.48, 0.90, 0.94, 1.0, 0.16 * s);
+      cairo_pattern_add_color_stop_rgba (rim, 1.0, rr, rg, rb, 0.42 * s);
+    }
     cairo_set_source (cr, rim);
     cairo_pattern_destroy (rim);
   }

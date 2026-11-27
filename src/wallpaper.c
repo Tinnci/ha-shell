@@ -167,20 +167,20 @@ render_procedural (HaWallpaper *wp, cairo_t *cr, int w, int h)
   case HA_WALLPAPER_PRESET_PHOTO:
   default:
     /* Warm desert-dunes aesthetic inspired by HomeView-Pro8 */
-    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.26, 0.37, 0.46);
-    cairo_pattern_add_color_stop_rgb (sky, 0.42, 0.52, 0.53, 0.50);
-    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.21, 0.18, 0.15);
+    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.33, 0.46, 0.57);
+    cairo_pattern_add_color_stop_rgb (sky, 0.42, 0.63, 0.62, 0.57);
+    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.28, 0.24, 0.19);
     cairo_set_source (cr, sky);
     cairo_paint (cr);
     glow = cairo_pattern_create_radial (w * 0.66, h * 0.20, 10, w * 0.66, h * 0.20, w * 0.54);
-    cairo_pattern_add_color_stop_rgba (glow, 0.0, 0.98, 0.90, 0.76, 0.42);
-    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.52, 0.48, 0.42, 0.0);
+    cairo_pattern_add_color_stop_rgba (glow, 0.0, 0.99, 0.92, 0.78, 0.46);
+    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.58, 0.53, 0.46, 0.0);
     cairo_set_source (cr, glow);
     cairo_paint (cr);
     cairo_pattern_destroy (glow);
-    draw_ridge_layer (cr, w, h, h * 0.48, h * 0.06, h * 0.025, 1.5, 0.3, 0.30, 0.26, 0.21, 0.85);
-    draw_ridge_layer (cr, w, h, h * 0.62, h * 0.055, h * 0.02, 1.8, 1.9, 0.44, 0.38, 0.30, 0.92);
-    draw_ridge_layer (cr, w, h, h * 0.76, h * 0.04, h * 0.015, 1.3, 3.2, 0.24, 0.20, 0.16, 1.0);
+    draw_ridge_layer (cr, w, h, h * 0.48, h * 0.06, h * 0.025, 1.5, 0.3, 0.36, 0.31, 0.25, 0.86);
+    draw_ridge_layer (cr, w, h, h * 0.62, h * 0.055, h * 0.02, 1.8, 1.9, 0.56, 0.49, 0.39, 0.93);
+    draw_ridge_layer (cr, w, h, h * 0.76, h * 0.04, h * 0.015, 1.3, 3.2, 0.26, 0.22, 0.18, 1.0);
     break;
   }
 
