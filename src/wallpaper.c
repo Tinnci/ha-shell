@@ -75,117 +75,173 @@ hsl_to_rgb (double h_deg, double s, double l, double *r, double *g, double *b)
 }
 
 static void
-draw_ridge_layer (cairo_t *cr, int w, int h, double base_y, double amp1, double amp2, double freq, double phase,
-                  double r, double g, double b, double a)
+draw_sculptural_fold (cairo_t *cr,
+                      int      w,
+                      int      h,
+                      double   x0,
+                      double   y0,
+                      double   cx1,
+                      double   cy1,
+                      double   cx2,
+                      double   cy2,
+                      double   x1,
+                      double   y1,
+                      double   cr0,
+                      double   cg0,
+                      double   cb0,
+                      double   ca0,
+                      double   cr1,
+                      double   cg1,
+                      double   cb1,
+                      double   ca1,
+                      double   rim_r,
+                      double   rim_g,
+                      double   rim_b,
+                      double   rim_a)
 {
-  cairo_move_to (cr, 0, h);
-  cairo_line_to (cr, 0, base_y);
-  for (int x = 0; x <= w; x += 8) {
-    double nx = (double) x / (double) w;
-    double y = base_y
-             + sin (nx * WALLPAPER_PI * freq + phase) * amp1
-             + cos (nx * WALLPAPER_PI * (freq * 1.7) - phase * 0.6) * amp2;
-    cairo_line_to (cr, x, y);
-  }
-  cairo_line_to (cr, w, h);
+  cairo_pattern_t *grad;
+
+  cairo_save (cr);
+  cairo_move_to (cr, x0 * w, y0 * h);
+  cairo_curve_to (cr, cx1 * w, cy1 * h, cx2 * w, cy2 * h, x1 * w, y1 * h);
+  cairo_line_to (cr, x1 * w, h * 1.15);
+  cairo_line_to (cr, x0 * w, h * 1.15);
   cairo_close_path (cr);
-  cairo_set_source_rgba (cr, r, g, b, a);
+
+  grad = cairo_pattern_create_linear (x0 * w, MIN (y0, y1) * h, x1 * w, h * 1.05);
+  cairo_pattern_add_color_stop_rgba (grad, 0.0, cr0, cg0, cb0, ca0);
+  cairo_pattern_add_color_stop_rgba (grad, 0.52, (cr0 + cr1) * 0.5, (cg0 + cg1) * 0.5, (cb0 + cb1) * 0.5, (ca0 + ca1) * 0.5);
+  cairo_pattern_add_color_stop_rgba (grad, 1.0, cr1, cg1, cb1, ca1);
+  cairo_set_source (cr, grad);
   cairo_fill (cr);
+  cairo_pattern_destroy (grad);
+
+  /* Specular glass crest line */
+  cairo_move_to (cr, x0 * w, y0 * h);
+  cairo_curve_to (cr, cx1 * w, cy1 * h, cx2 * w, cy2 * h, x1 * w, y1 * h);
+  cairo_set_source_rgba (cr, rim_r, rim_g, rim_b, rim_a);
+  cairo_set_line_width (cr, MAX (1.5, h * 0.004));
+  cairo_stroke (cr);
+  cairo_restore (cr);
 }
 
 static void
 render_procedural (HaWallpaper *wp, cairo_t *cr, int w, int h)
 {
-  cairo_pattern_t *sky = cairo_pattern_create_linear (0, 0, w * 0.35, h);
+  cairo_pattern_t *sky = cairo_pattern_create_linear (0, 0, w * 0.72, h);
   cairo_pattern_t *glow;
 
   switch (wp->preset) {
   case HA_WALLPAPER_PRESET_ALPINE:
-    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.09, 0.21, 0.34);
-    cairo_pattern_add_color_stop_rgb (sky, 0.45, 0.22, 0.40, 0.56);
-    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.08, 0.14, 0.24);
+    /* Cobalt Glass (Apple HomeView blue Liquid Glass) */
+    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.05, 0.08, 0.34);
+    cairo_pattern_add_color_stop_rgb (sky, 0.48, 0.17, 0.26, 0.84);
+    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.06, 0.10, 0.42);
     cairo_set_source (cr, sky);
     cairo_paint (cr);
-    glow = cairo_pattern_create_radial (w * 0.72, h * 0.22, 10, w * 0.72, h * 0.22, w * 0.52);
-    cairo_pattern_add_color_stop_rgba (glow, 0.0, 0.90, 0.95, 1.0, 0.42);
-    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.35, 0.58, 0.80, 0.0);
+    glow = cairo_pattern_create_radial (w * 0.62, h * 0.28, 12, w * 0.62, h * 0.28, w * 0.56);
+    cairo_pattern_add_color_stop_rgba (glow, 0.0, 0.62, 0.74, 1.0, 0.62);
+    cairo_pattern_add_color_stop_rgba (glow, 0.55, 0.28, 0.40, 0.96, 0.26);
+    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.08, 0.12, 0.44, 0.0);
     cairo_set_source (cr, glow);
     cairo_paint (cr);
     cairo_pattern_destroy (glow);
-    draw_ridge_layer (cr, w, h, h * 0.52, h * 0.07, h * 0.03, 2.2, 0.4, 0.13, 0.24, 0.37, 0.85);
-    draw_ridge_layer (cr, w, h, h * 0.64, h * 0.06, h * 0.04, 2.8, 1.8, 0.08, 0.15, 0.26, 0.92);
-    draw_ridge_layer (cr, w, h, h * 0.78, h * 0.05, h * 0.02, 1.9, 3.1, 0.04, 0.09, 0.17, 1.0);
+    draw_sculptural_fold (cr, w, h, -0.05, 0.68, 0.22, 0.18, 0.58, 0.48, 1.08, 0.14,
+                          0.58, 0.68, 1.0, 0.52, 0.08, 0.12, 0.48, 0.90,
+                          0.82, 0.90, 1.0, 0.36);
+    draw_sculptural_fold (cr, w, h, -0.04, 0.88, 0.34, 0.46, 0.68, 0.20, 1.06, 0.56,
+                          0.34, 0.46, 0.98, 0.62, 0.04, 0.06, 0.30, 0.94,
+                          0.72, 0.84, 1.0, 0.30);
     break;
 
   case HA_WALLPAPER_PRESET_MIDNIGHT:
-    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.03, 0.06, 0.13);
-    cairo_pattern_add_color_stop_rgb (sky, 0.55, 0.08, 0.15, 0.28);
-    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.03, 0.05, 0.10);
+    /* Amber Silk (Apple HomeView golden caramel Liquid Glass) */
+    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.16, 0.09, 0.03);
+    cairo_pattern_add_color_stop_rgb (sky, 0.46, 0.64, 0.36, 0.08);
+    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.22, 0.11, 0.03);
     cairo_set_source (cr, sky);
     cairo_paint (cr);
-    glow = cairo_pattern_create_radial (w * 0.28, h * 0.26, 8, w * 0.28, h * 0.26, w * 0.55);
-    cairo_pattern_add_color_stop_rgba (glow, 0.0, 0.32, 0.72, 0.88, 0.28);
-    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.08, 0.16, 0.32, 0.0);
+    glow = cairo_pattern_create_radial (w * 0.36, h * 0.26, 10, w * 0.36, h * 0.26, w * 0.56);
+    cairo_pattern_add_color_stop_rgba (glow, 0.0, 1.0, 0.82, 0.48, 0.58);
+    cairo_pattern_add_color_stop_rgba (glow, 0.55, 0.78, 0.46, 0.10, 0.26);
+    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.22, 0.11, 0.03, 0.0);
     cairo_set_source (cr, glow);
     cairo_paint (cr);
     cairo_pattern_destroy (glow);
-    draw_ridge_layer (cr, w, h, h * 0.60, h * 0.05, h * 0.02, 1.6, 0.9, 0.06, 0.11, 0.21, 0.90);
-    draw_ridge_layer (cr, w, h, h * 0.75, h * 0.04, h * 0.02, 2.1, 2.5, 0.03, 0.06, 0.13, 1.0);
+    draw_sculptural_fold (cr, w, h, -0.05, 0.54, 0.28, 0.08, 0.62, 0.56, 1.08, 0.24,
+                          0.98, 0.78, 0.46, 0.48, 0.28, 0.14, 0.04, 0.90,
+                          1.0, 0.90, 0.70, 0.34);
+    draw_sculptural_fold (cr, w, h, -0.05, 0.82, 0.36, 0.38, 0.72, 0.74, 1.06, 0.58,
+                          0.78, 0.48, 0.14, 0.56, 0.14, 0.07, 0.02, 0.94,
+                          0.98, 0.82, 0.54, 0.26);
     break;
 
   case HA_WALLPAPER_PRESET_FOREST:
-    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.06, 0.18, 0.17);
-    cairo_pattern_add_color_stop_rgb (sky, 0.50, 0.12, 0.30, 0.27);
-    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.04, 0.11, 0.11);
+    /* Emerald Glass (Apple HomeView deep teal-emerald sculptural glass) */
+    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.02, 0.16, 0.14);
+    cairo_pattern_add_color_stop_rgb (sky, 0.48, 0.06, 0.42, 0.38);
+    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.02, 0.18, 0.16);
     cairo_set_source (cr, sky);
     cairo_paint (cr);
-    glow = cairo_pattern_create_radial (w * 0.68, h * 0.24, 8, w * 0.68, h * 0.24, w * 0.50);
-    cairo_pattern_add_color_stop_rgba (glow, 0.0, 0.58, 0.90, 0.76, 0.30);
-    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.10, 0.28, 0.24, 0.0);
+    glow = cairo_pattern_create_radial (w * 0.58, h * 0.24, 10, w * 0.58, h * 0.24, w * 0.54);
+    cairo_pattern_add_color_stop_rgba (glow, 0.0, 0.48, 0.92, 0.84, 0.50);
+    cairo_pattern_add_color_stop_rgba (glow, 0.55, 0.10, 0.52, 0.47, 0.24);
+    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.02, 0.18, 0.16, 0.0);
     cairo_set_source (cr, glow);
     cairo_paint (cr);
     cairo_pattern_destroy (glow);
-    draw_ridge_layer (cr, w, h, h * 0.56, h * 0.06, h * 0.025, 2.0, 0.7, 0.08, 0.21, 0.18, 0.88);
-    draw_ridge_layer (cr, w, h, h * 0.74, h * 0.045, h * 0.02, 2.4, 2.2, 0.04, 0.12, 0.11, 1.0);
+    draw_sculptural_fold (cr, w, h, -0.05, 0.62, 0.26, 0.12, 0.56, 0.52, 1.08, 0.18,
+                          0.42, 0.88, 0.80, 0.44, 0.02, 0.20, 0.18, 0.90,
+                          0.74, 0.98, 0.92, 0.34);
+    draw_sculptural_fold (cr, w, h, -0.04, 0.86, 0.32, 0.42, 0.70, 0.22, 1.06, 0.62,
+                          0.16, 0.64, 0.58, 0.54, 0.01, 0.13, 0.12, 0.94,
+                          0.58, 0.94, 0.88, 0.28);
     break;
 
   case HA_WALLPAPER_PRESET_CUSTOM: {
     double r1, g1, b1, r2, g2, b2;
     double l = CLAMP (wp->lightness / 100.0, 0.14, 0.85);
-    hsl_to_rgb ((double) wp->hue, 0.52, l, &r1, &g1, &b1);
-    hsl_to_rgb (fmod ((double) wp->hue + 28.0, 360.0), 0.45, MAX (0.08, l * 0.55), &r2, &g2, &b2);
+    hsl_to_rgb ((double) wp->hue, 0.54, l, &r1, &g1, &b1);
+    hsl_to_rgb (fmod ((double) wp->hue + 28.0, 360.0), 0.48, MAX (0.08, l * 0.52), &r2, &g2, &b2);
     cairo_pattern_add_color_stop_rgb (sky, 0.0, r1, g1, b1);
     cairo_pattern_add_color_stop_rgb (sky, 1.0, r2, g2, b2);
     cairo_set_source (cr, sky);
     cairo_paint (cr);
     glow = cairo_pattern_create_radial (w * 0.55, h * 0.22, 10, w * 0.55, h * 0.22, w * 0.52);
-    cairo_pattern_add_color_stop_rgba (glow, 0.0, 1.0, 1.0, 1.0, 0.24);
+    cairo_pattern_add_color_stop_rgba (glow, 0.0, 1.0, 1.0, 1.0, 0.32);
     cairo_pattern_add_color_stop_rgba (glow, 1.0, r1, g1, b1, 0.0);
     cairo_set_source (cr, glow);
     cairo_paint (cr);
     cairo_pattern_destroy (glow);
-    draw_ridge_layer (cr, w, h, h * 0.65, h * 0.05, h * 0.025, 1.8, 0.5, r2 * 0.75, g2 * 0.75, b2 * 0.75, 0.65);
+    draw_sculptural_fold (cr, w, h, -0.05, 0.64, 0.28, 0.22, 0.64, 0.52, 1.06, 0.24,
+                          MIN (1.0, r1 * 1.25), MIN (1.0, g1 * 1.25), MIN (1.0, b1 * 1.25), 0.45,
+                          r2 * 0.72, g2 * 0.72, b2 * 0.72, 0.86,
+                          1.0, 1.0, 1.0, 0.26);
     break;
   }
 
   case HA_WALLPAPER_PRESET_DUNES:
   case HA_WALLPAPER_PRESET_PHOTO:
   default:
-    /* Warm desert-dunes aesthetic inspired by HomeView-Pro8 */
-    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.33, 0.46, 0.57);
-    cairo_pattern_add_color_stop_rgb (sky, 0.42, 0.63, 0.62, 0.57);
-    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.28, 0.24, 0.19);
+    /* Champagne Silk (Official Apple HomeView dashboard.jpg pearl-stone-champagne glass folds) */
+    cairo_pattern_add_color_stop_rgb (sky, 0.0, 0.24, 0.19, 0.14);
+    cairo_pattern_add_color_stop_rgb (sky, 0.40, 0.55, 0.48, 0.41);
+    cairo_pattern_add_color_stop_rgb (sky, 1.0, 0.22, 0.18, 0.14);
     cairo_set_source (cr, sky);
     cairo_paint (cr);
-    glow = cairo_pattern_create_radial (w * 0.66, h * 0.20, 10, w * 0.66, h * 0.20, w * 0.54);
-    cairo_pattern_add_color_stop_rgba (glow, 0.0, 0.99, 0.92, 0.78, 0.46);
-    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.58, 0.53, 0.46, 0.0);
+    glow = cairo_pattern_create_radial (w * 0.58, h * 0.24, 14, w * 0.58, h * 0.24, w * 0.58);
+    cairo_pattern_add_color_stop_rgba (glow, 0.0, 0.96, 0.93, 0.88, 0.58);
+    cairo_pattern_add_color_stop_rgba (glow, 0.52, 0.66, 0.59, 0.51, 0.26);
+    cairo_pattern_add_color_stop_rgba (glow, 1.0, 0.22, 0.18, 0.14, 0.0);
     cairo_set_source (cr, glow);
     cairo_paint (cr);
     cairo_pattern_destroy (glow);
-    draw_ridge_layer (cr, w, h, h * 0.48, h * 0.06, h * 0.025, 1.5, 0.3, 0.36, 0.31, 0.25, 0.86);
-    draw_ridge_layer (cr, w, h, h * 0.62, h * 0.055, h * 0.02, 1.8, 1.9, 0.56, 0.49, 0.39, 0.93);
-    draw_ridge_layer (cr, w, h, h * 0.76, h * 0.04, h * 0.015, 1.3, 3.2, 0.26, 0.22, 0.18, 1.0);
+    draw_sculptural_fold (cr, w, h, -0.05, 0.58, 0.24, 0.10, 0.54, 0.52, 1.08, 0.16,
+                          0.92, 0.88, 0.82, 0.52, 0.25, 0.21, 0.17, 0.88,
+                          1.0, 0.97, 0.92, 0.38);
+    draw_sculptural_fold (cr, w, h, -0.04, 0.84, 0.34, 0.36, 0.72, 0.20, 1.06, 0.58,
+                          0.78, 0.72, 0.64, 0.58, 0.18, 0.14, 0.11, 0.94,
+                          0.96, 0.92, 0.86, 0.32);
     break;
   }
 

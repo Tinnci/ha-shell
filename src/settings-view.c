@@ -565,10 +565,10 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), GTK_WIDGET (s->high_contrast_row));
 
     const char *bento_styles[] = {
-      zh ? "大字模块 (默认)" : "Huge Modular",
-      zh ? "家居四控" : "Quad Home",
-      zh ? "相册影音" : "Gallery & Media",
-      zh ? "经典三栏" : "Classic 3-Col",
+      zh ? "居家模块 (默认)" : "Home Modular",
+      zh ? "明亮九宫格" : "Home Grid",
+      zh ? "光影时钟相册" : "Photo Clock",
+      zh ? "极简无边框" : "Borderless Modular",
       NULL,
     };
     GtkWidget *r_bento = adw_action_row_new ();
@@ -621,7 +621,7 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
     GtkWidget *presets_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
     const char *ids[] = { "dunes", "alpine", "midnight", "forest" };
-    const char *names[] = { zh ? "沙丘流光" : "Dunes", zh ? "雪山蔚蓝" : "Alpine", zh ? "静谧深夜" : "Midnight", zh ? "森林青岚" : "Forest" };
+    const char *names[] = { zh ? "香槟丝绸" : "Champagne", zh ? "钴蓝光影" : "Cobalt", zh ? "琥珀暖金" : "Amber", zh ? "翡翠琉璃" : "Emerald" };
 
     s->mini_preview = GTK_DRAWING_AREA (gtk_drawing_area_new ());
     gtk_widget_set_size_request (GTK_WIDGET (s->mini_preview), 360, 150);

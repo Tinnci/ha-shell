@@ -43,3 +43,6 @@ void ha_layer_topbar_set_layout_callback (HaLayerTopbar      *topbar,
 
 void ha_layer_topbar_update_running_apps (HaLayerTopbar *topbar,
                                           guint          running_count);
+
+void ha_layer_topbar_set_light_surface (HaLayerTopbar *topbar,
+                                        gboolean       light);

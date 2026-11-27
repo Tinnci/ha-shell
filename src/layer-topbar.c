@@ -155,9 +155,9 @@ ha_layer_topbar_new (GtkApplication     *app,
     gtk_widget_add_css_class (lbtn, "ha-pill-button");
     gtk_widget_add_css_class (lbtn, "ha-topbar-sys-btn");
     gtk_box_append (GTK_BOX (lbox), lic);
-    gtk_box_append (GTK_BOX (lbox), gtk_label_new (zh ? "布局" : "Layout"));
+    gtk_box_append (GTK_BOX (lbox), gtk_label_new (zh ? "表盘" : "Faces"));
     gtk_button_set_child (GTK_BUTTON (lbtn), lbox);
-    gtk_widget_set_tooltip_text (lbtn, zh ? "切换桌面 Bento 布局风格" : "Switch Bento Grid Style");
+    gtk_widget_set_tooltip_text (lbtn, zh ? "切换 HomeView 表盘与风格" : "Switch HomeView Faces");
     g_signal_connect (lbtn, "clicked", G_CALLBACK (on_layout_button_clicked), topbar);
     gtk_box_append (GTK_BOX (right_box), lbtn);
   }
@@ -315,4 +315,26 @@ ha_layer_topbar_update_running_apps (HaLayerTopbar *topbar,
   txt = g_strdup_printf (zh ? "返回桌面 (%u)" : "Home (%u)", running_count);
   gtk_label_set_text (topbar->home_label, txt);
   gtk_widget_set_visible (topbar->home_btn, TRUE);
+}
+
+void
+ha_layer_topbar_set_light_surface (HaLayerTopbar *topbar,
+                                   gboolean       light)
+{
+  GtkWidget *win;
+  GtkWidget *child;
+
+  if (topbar == NULL || topbar->window == NULL)
+    return;
+  win = GTK_WIDGET (topbar->window);
+  child = gtk_window_get_child (topbar->window);
+  if (light) {
+    gtk_widget_add_css_class (win, "ha-light-surface");
+    if (child != NULL)
+      gtk_widget_add_css_class (child, "ha-light-surface");
+  } else {
+    gtk_widget_remove_css_class (win, "ha-light-surface");
+    if (child != NULL)
+      gtk_widget_remove_css_class (child, "ha-light-surface");
+  }
 }

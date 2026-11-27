@@ -83,8 +83,23 @@ assert "HA_OVERLAY_MODE_LAYOUT_PICKER" in overlay_h
 assert "ha_cairo_paint_progressive_blur" in dash_src
 overlay_c = (ROOT / "src" / "layer-overlay.c").read_text(encoding="utf-8")
 assert "ha_cairo_paint_progressive_blur" in overlay_c
-for token in (".standby-bedside", ".hv-standby-info-pill", ".hv-state-badge", ".hv-huge-pwr-btn", ".hv-dock-label", ".hv-layout-card"):
+for token in (
+    ".standby-bedside",
+    ".hv-standby-info-pill",
+    ".hv-state-badge",
+    ".hv-huge-pwr-btn",
+    ".hv-dock-label",
+    ".hv-layout-card",
+    ".hv-thermostat-temp",
+    ".hv-pastel-tile",
+    ".hv-modular-light",
+    ".ha-light-surface",
+):
     assert token in css, f"Missing Huge Bento / StandBy CSS class {token}"
+assert "hv-glass-circle" in glass_card_c
+assert "hv-pastel-tile" in glass_card_c
+assert "ha_analog_clock_new" in dash_src
+assert (ROOT / "src" / "analog-clock.c").is_file()
 
 # Layer-shell exclusive zone contract:
 # - topbar reserves its height so normal Wayland apps never sit under the status bar

@@ -215,6 +215,275 @@ window.ha-overlay-window {
   padding: 8px 16px;
 }
 
+/* Apple HomeView Home Modular, Home Grid Pastel & Borderless Modular Typography */
+.hv-thermostat-temp {
+  font-size: 112px;
+  font-weight: 300;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.22);
+}
+
+.hv-thermo-step-btn {
+  min-width: 52px;
+  min-height: 52px;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.hv-thermo-step-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.hv-thermo-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.20);
+}
+
+.hv-thermo-sub {
+  font-size: 14px;
+  font-weight: 500;
+  color: rgba(246, 249, 255, 0.88);
+}
+
+.hv-tile-glyph {
+  color: #ffffff;
+}
+
+.hv-tile-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.22);
+}
+
+.hv-tile-sub {
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(246, 249, 255, 0.84);
+}
+
+.hv-tile-temp {
+  font-size: 46px;
+  font-weight: 300;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.20);
+}
+
+.hv-media-tile-btn {
+  min-height: 30px;
+  padding: 3px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.20);
+  border: 1px solid rgba(255, 255, 255, 0.30);
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.hv-media-tile-btn:hover {
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.hv-pastel-tile .hv-tile-glyph,
+.hv-pastel-tile .hv-tile-title,
+.hv-pastel-tile .hv-tile-temp {
+  color: #1c1f26;
+  text-shadow: none;
+}
+
+.hv-pastel-tile .hv-tile-sub {
+  color: rgba(28, 31, 38, 0.72);
+  text-shadow: none;
+}
+
+.hv-pastel-tile.active .hv-tile-glyph,
+.hv-pastel-tile.active .hv-tile-title,
+.hv-pastel-tile.active .hv-tile-temp {
+  color: #2e236c;
+}
+
+.hv-pastel-tile.active .hv-tile-sub {
+  color: rgba(46, 35, 108, 0.82);
+}
+
+.ha-night-glass .hv-pastel-tile .hv-tile-glyph,
+.ha-night-glass .hv-pastel-tile .hv-tile-title,
+.ha-night-glass .hv-pastel-tile .hv-tile-temp {
+  color: #f6f8ff;
+}
+
+.ha-night-glass .hv-pastel-tile .hv-tile-sub {
+  color: rgba(238, 243, 255, 0.78);
+}
+
+.ha-night-glass .hv-pastel-tile.active .hv-tile-glyph,
+.ha-night-glass .hv-pastel-tile.active .hv-tile-title {
+  color: #ece6ff;
+}
+
+.hv-mod-date-sub {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.hv-mod-date-day {
+  font-size: 112px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hv-mod-big-num {
+  font-size: 78px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hv-mod-caption {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.hv-mod-head {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.hv-mod-sub {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.hv-mod-pill {
+  border-radius: 18px;
+  padding: 11px 16px;
+}
+
+.hv-mod-pill-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.hv-mod-pill-state {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.hv-modular-light .hv-mod-date-sub,
+.hv-modular-light .hv-mod-date-day,
+.hv-modular-light .hv-mod-big-num,
+.hv-modular-light .hv-mod-caption,
+.hv-modular-light .hv-mod-head {
+  color: #111417;
+}
+
+.hv-modular-light .hv-mod-sub,
+.hv-modular-light image {
+  color: rgba(17, 20, 23, 0.78);
+}
+
+.hv-modular-light .ha-status-dot.connected {
+  background: #14966b;
+  box-shadow: 0 0 6px rgba(20, 150, 107, 0.45);
+}
+
+.hv-modular-light .hv-mod-pill {
+  background: rgba(17, 20, 23, 0.08);
+  border: 1px solid rgba(17, 20, 23, 0.12);
+  color: #111417;
+}
+
+.hv-modular-light .hv-mod-pill:hover {
+  background: rgba(17, 20, 23, 0.14);
+}
+
+.hv-modular-light .hv-mod-pill.active {
+  background: rgba(17, 20, 23, 0.86);
+  border-color: rgba(17, 20, 23, 0.94);
+  color: #ffffff;
+}
+
+.hv-modular-dark .hv-mod-date-sub,
+.hv-modular-dark .hv-mod-date-day,
+.hv-modular-dark .hv-mod-big-num,
+.hv-modular-dark .hv-mod-caption,
+.hv-modular-dark .hv-mod-head {
+  color: #ffffff;
+}
+
+.hv-modular-dark .hv-mod-sub {
+  color: rgba(240, 245, 255, 0.78);
+}
+
+.hv-modular-dark .hv-mod-pill {
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.hv-modular-dark .hv-mod-pill.active {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.44);
+}
+
+/* Adaptive Topbar & Dock Chrome on Bright Light Faces */
+.ha-light-surface .ha-topbar-clock {
+  color: #12151a;
+  text-shadow: none;
+}
+
+.ha-light-surface .ha-topbar-date {
+  color: rgba(18, 21, 26, 0.72);
+  text-shadow: none;
+}
+
+.ha-light-surface .ha-topbar-sys-btn,
+.ha-light-surface .ha-home-pill {
+  background: rgba(18, 21, 26, 0.08);
+  border-color: rgba(18, 21, 26, 0.14);
+  color: #12151a;
+}
+
+.ha-light-surface .ha-topbar-sys-btn:hover {
+  background: rgba(18, 21, 26, 0.14);
+}
+
+.ha-light-surface .hv-dock-glass {
+  border-color: rgba(18, 21, 26, 0.12);
+}
+
+.ha-light-surface .hv-dock-label {
+  color: #12151a;
+  text-shadow: none;
+}
+
+.ha-light-surface .hv-dock-btn {
+  color: #12151a;
+}
+
+.ha-light-surface .hv-dock-btn:hover {
+  background: rgba(18, 21, 26, 0.08);
+}
+
+.ha-light-surface .hv-dock-btn.hv-dock-active {
+  background: rgba(18, 21, 26, 0.10);
+  border-color: rgba(18, 21, 26, 0.18);
+}
+
+.ha-light-surface .hv-home-indicator {
+  background: rgba(18, 21, 26, 0.36);
+}
+
+.ha-light-surface carouselindicatordots {
+  color: #161922;
+}
+
 .hv-layout-card {
   background: rgba(255, 255, 255, 0.06);
   border: 1.5px solid rgba(255, 255, 255, 0.16);

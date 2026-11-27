@@ -66,6 +66,7 @@ shell_sources = [
   'src/layer-overlay.c',
   'src/dbus-compat.c',
   'src/wallpaper.c',
+  'src/analog-clock.c',
   'src/glass-card.c',
   'src/glass-icon.c',
   'src/settings-view.c',

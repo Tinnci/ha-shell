@@ -55,6 +55,8 @@ struct _HaLayerOverlay {
   /* Style menu (Bento grid layout picker) */
   GtkWidget *layout_cards[4];
   GtkWidget *layout_badges[4];
+  GtkWidget *layout_previews[4];
+  GtkWidget *theme_chips[4];
 
   HaSettingsView *settings_view;
   HaDbusCompat *dbus_compat;
@@ -207,6 +209,10 @@ on_wp_changed (HaWallpaper *wp, gpointer user_data)
   (void) wp;
   apply_standby_style_classes (overlay);
   sync_layout_picker_active (overlay);
+  for (int i = 0; i < 4; i++) {
+    if (GTK_IS_WIDGET (overlay->layout_previews[i]))
+      gtk_widget_queue_draw (overlay->layout_previews[i]);
+  }
   if (GTK_IS_WIDGET (overlay->standby_bg))
     gtk_widget_queue_draw (overlay->standby_bg);
 }
@@ -609,51 +615,86 @@ on_layout_preview_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointe
 
   switch (kind) {
   case HA_BENTO_LAYOUT_HOME_FOCUS: {
-    double top_h = dh * 0.24;
-    double bot_h = (dh - top_h - g * 2.0) * 0.5;
-    double hw = (dw - g) * 0.5;
-    draw_preview_tile (cr, m, m, dw * 0.66 - g * 0.5, top_h, 0.92, 0.95, 1.0, 0.34);
-    draw_preview_tile (cr, m + dw * 0.66 + g * 0.5, m, dw * 0.34 - g * 0.5, top_h, 0.42, 0.36, 0.92, 0.68);
-    draw_preview_tile (cr, m, m + top_h + g, hw, bot_h, 0.95, 0.97, 1.0, 0.42);
-    draw_preview_tile (cr, m + hw + g, m + top_h + g, hw, bot_h, 0.95, 0.97, 1.0, 0.42);
-    draw_preview_tile (cr, m, m + top_h + g * 2.0 + bot_h, hw, bot_h, 0.95, 0.97, 1.0, 0.42);
-    draw_preview_tile (cr, m + hw + g, m + top_h + g * 2.0 + bot_h, hw, bot_h, 0.95, 0.97, 1.0, 0.42);
+    /* Apple Home Grid: crisp light pastel surface + circular clock + lavender active tiles */
+    double cw = (dw - g * 3.0) / 4.0;
+    double ch = (dh - g) * 0.5;
+    cairo_set_source_rgb (cr, 0.94, 0.95, 0.97);
+    cairo_paint (cr);
+    cairo_arc (cr, m + cw * 0.5, m + ch * 0.5, MIN (cw, ch) * 0.46, 0.0, 2.0 * G_PI);
+    cairo_set_source_rgb (cr, 1.0, 1.0, 1.0);
+    cairo_fill_preserve (cr);
+    cairo_set_source_rgba (cr, 0.10, 0.12, 0.16, 0.16);
+    cairo_stroke (cr);
+    draw_preview_tile (cr, m + cw + g, m, cw, ch, 0.90, 0.91, 0.94, 1.0);
+    draw_preview_tile (cr, m + (cw + g) * 2.0, m, cw, ch, 0.72, 0.62, 0.48, 0.90);
+    draw_preview_tile (cr, m + (cw + g) * 3.0, m, cw, ch, 0.86, 0.89, 0.98, 1.0);
+    draw_preview_tile (cr, m, m + ch + g, cw, ch, 0.81, 0.78, 0.96, 1.0);
+    draw_preview_tile (cr, m + cw + g, m + ch + g, cw, ch, 0.90, 0.91, 0.94, 1.0);
+    draw_preview_tile (cr, m + (cw + g) * 2.0, m + ch + g, cw, ch, 0.81, 0.78, 0.96, 1.0);
+    draw_preview_tile (cr, m + (cw + g) * 3.0, m + ch + g, cw, ch, 0.90, 0.91, 0.94, 1.0);
     break;
   }
   case HA_BENTO_LAYOUT_GALLERY: {
-    double lw = dw * 0.58;
+    /* Apple Photo Clock: full photo left + giant translucent numerals + compact right */
+    double lw = dw * 0.60;
     double rw = dw - lw - g;
     double rh = (dh - g * 2.0) / 3.0;
     draw_preview_tile (cr, m, m, lw, dh, 0.98, 0.96, 0.90, 0.14);
+    cairo_select_font_face (cr, "Adwaita Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size (cr, dh * 0.34);
+    cairo_move_to (cr, m + lw * 0.16, m + dh * 0.48);
+    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.66);
+    cairo_show_text (cr, "08:50");
     draw_preview_tile (cr, m + lw + g, m, rw, rh * 1.15, 0.84, 0.22, 0.48, 0.72);
-    draw_preview_tile (cr, m + lw + g, m + rh * 1.15 + g, (rw - g) * 0.5, rh * 0.95, 0.95, 0.97, 1.0, 0.40);
-    draw_preview_tile (cr, m + lw + g + (rw + g) * 0.5, m + rh * 1.15 + g, (rw - g) * 0.5, rh * 0.95, 0.95, 0.97, 1.0, 0.40);
+    draw_preview_tile (cr, m + lw + g, m + rh * 1.15 + g, (rw - g) * 0.5, rh * 0.95, 1.0, 1.0, 1.0, 0.24);
+    draw_preview_tile (cr, m + lw + g + (rw + g) * 0.5, m + rh * 1.15 + g, (rw - g) * 0.5, rh * 0.95, 1.0, 1.0, 1.0, 0.24);
     draw_preview_tile (cr, m + lw + g, m + rh * 2.10 + g * 2.0, rw, dh - (rh * 2.10 + g * 2.0), 0.42, 0.36, 0.92, 0.68);
     break;
   }
   case HA_BENTO_LAYOUT_CLASSIC: {
+    /* Apple Modular Borderless: Sage Mist matte canvas + typographic grid */
     double cw = (dw - g * 2.0) / 3.0;
-    double hh = (dh - g) * 0.5;
-    double sw = (cw - g) * 0.5;
-    draw_preview_tile (cr, m, m, cw, dh, 0.95, 0.97, 1.0, 0.34);
-    draw_preview_tile (cr, m + cw + g, m, cw, dh, 0.95, 0.97, 1.0, 0.40);
-    draw_preview_tile (cr, m + (cw + g) * 2.0, m, cw, hh, 0.98, 0.96, 0.90, 0.16);
-    draw_preview_tile (cr, m + (cw + g) * 2.0, m + hh + g, sw, hh, 0.84, 0.22, 0.48, 0.72);
-    draw_preview_tile (cr, m + (cw + g) * 2.0 + sw + g, m + hh + g, sw, hh, 0.42, 0.36, 0.92, 0.68);
+    double cy = m + dh * 0.26;
+    cairo_set_source_rgb (cr, 0.77, 0.82, 0.79);
+    cairo_paint (cr);
+    cairo_select_font_face (cr, "Adwaita Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size (cr, dh * 0.36);
+    cairo_set_source_rgba (cr, 0.08, 0.10, 0.11, 0.88);
+    cairo_move_to (cr, m + 6.0, cy + 12.0);
+    cairo_show_text (cr, "27");
+    cairo_arc (cr, m + cw * 1.5 + g, m + dh * 0.24, MIN (cw, dh * 0.45) * 0.46, 0.0, 2.0 * G_PI);
+    cairo_set_source_rgba (cr, 0.08, 0.10, 0.11, 0.78);
+    cairo_set_line_width (cr, 1.5);
+    cairo_stroke (cr);
+    cairo_set_font_size (cr, dh * 0.28);
+    cairo_move_to (cr, m + (cw + g) * 2.0 + 4.0, cy + 8.0);
+    cairo_show_text (cr, "12°");
+    draw_preview_tile (cr, m + (cw + g) * 2.0, m + dh * 0.56, cw, dh * 0.18, 0.10, 0.12, 0.14, 0.12);
+    draw_preview_tile (cr, m + (cw + g) * 2.0, m + dh * 0.78, cw, dh * 0.18, 0.10, 0.12, 0.14, 0.12);
     break;
   }
   case HA_BENTO_LAYOUT_MODULAR:
   default: {
-    double lw = dw * 0.37;
-    double rw = dw - lw - g;
-    double qh = (dh - g) * 0.5;
-    double qw = (rw - g) * 0.5;
-    draw_preview_tile (cr, m, m, lw, dh * 0.66 - g * 0.5, 0.95, 0.97, 1.0, 0.36);
-    draw_preview_tile (cr, m, m + dh * 0.66 + g * 0.5, lw, dh * 0.34 - g * 0.5, 0.42, 0.36, 0.92, 0.68);
-    draw_preview_tile (cr, m + lw + g, m, qw, qh, 0.95, 0.97, 1.0, 0.42);
-    draw_preview_tile (cr, m + lw + g + qw + g, m, qw, qh, 0.95, 0.97, 1.0, 0.42);
-    draw_preview_tile (cr, m + lw + g, m + qh + g, qw, qh, 0.84, 0.22, 0.48, 0.72);
-    draw_preview_tile (cr, m + lw + g + qw + g, m + qh + g, qw, qh, 0.98, 0.96, 0.90, 0.16);
+    /* Apple Home Modular: 4x3 Liquid Glass + 2x2 Thermostat Hero + Circular Clock */
+    double cw = (dw - g * 3.0) / 4.0;
+    double ch = (dh - g * 2.0) / 3.0;
+    draw_preview_tile (cr, m, m, cw * 2.0 + g, ch * 2.0 + g, 1.0, 1.0, 1.0, 0.28);
+    cairo_select_font_face (cr, "Adwaita Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size (cr, ch * 0.82);
+    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.92);
+    cairo_move_to (cr, m + cw * 0.48, m + ch * 1.25);
+    cairo_show_text (cr, "24°");
+    cairo_arc (cr, m + (cw + g) * 2.0 + cw * 0.5, m + ch * 0.5, MIN (cw, ch) * 0.46, 0.0, 2.0 * G_PI);
+    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.22);
+    cairo_fill_preserve (cr);
+    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.72);
+    cairo_stroke (cr);
+    draw_preview_tile (cr, m + (cw + g) * 3.0, m, cw, ch, 1.0, 1.0, 1.0, 0.24);
+    draw_preview_tile (cr, m + (cw + g) * 2.0, m + ch + g, cw, ch, 0.88, 0.80, 0.68, 0.76);
+    draw_preview_tile (cr, m + (cw + g) * 3.0, m + ch + g, cw, ch, 0.84, 0.22, 0.48, 0.68);
+    for (int i = 0; i < 3; i++)
+      draw_preview_tile (cr, m + (cw + g) * i, m + (ch + g) * 2.0, cw, ch, 1.0, 1.0, 1.0, 0.24);
+    draw_preview_tile (cr, m + (cw + g) * 3.0, m + (ch + g) * 2.0, cw, ch, 0.42, 0.36, 0.92, 0.68);
     break;
   }
   }
@@ -671,6 +712,10 @@ sync_layout_picker_active (HaLayerOverlay *overlay)
   HaBentoLayout cur = overlay->wallpaper != NULL
     ? ha_wallpaper_get_bento_layout (overlay->wallpaper)
     : HA_BENTO_LAYOUT_MODULAR;
+  const char *cur_preset = overlay->wallpaper != NULL
+    ? ha_wallpaper_get_preset_id (overlay->wallpaper)
+    : "dunes";
+  static const char *const THEME_IDS[4] = { "dunes", "forest", "alpine", "midnight" };
 
   for (int i = 0; i < 4; i++) {
     gboolean sel = ((HaBentoLayout) i == cur);
@@ -682,6 +727,12 @@ sync_layout_picker_active (HaLayerOverlay *overlay)
     }
     if (overlay->layout_badges[i] != NULL)
       gtk_widget_set_visible (overlay->layout_badges[i], sel);
+    if (overlay->theme_chips[i] != NULL) {
+      if (g_strcmp0 (cur_preset, THEME_IDS[i]) == 0)
+        gtk_widget_add_css_class (overlay->theme_chips[i], "active");
+      else
+        gtk_widget_remove_css_class (overlay->theme_chips[i], "active");
+    }
   }
 }
 
@@ -696,32 +747,48 @@ on_layout_card_clicked (GtkButton *btn, HaLayerOverlay *overlay)
   sync_layout_picker_active (overlay);
 }
 
+static void
+on_theme_chip_clicked (GtkButton *btn, HaLayerOverlay *overlay)
+{
+  const char *pid = g_object_get_data (G_OBJECT (btn), "ha-theme-id");
+  if (overlay->wallpaper != NULL && pid != NULL) {
+    ha_wallpaper_set_preset_id (overlay->wallpaper, pid);
+    ha_wallpaper_save_prefs (overlay->wallpaper);
+  }
+  sync_layout_picker_active (overlay);
+}
+
 static GtkWidget *
 build_layout_picker_page (HaLayerOverlay *overlay)
 {
   gboolean zh = ha_i18n_language_is_zh ();
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
   GtkWidget *hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   GtkWidget *title_col = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
-  GtkWidget *title = gtk_label_new (zh ? "桌面布局风格" : "Bento Grid Styles");
-  GtkWidget *sub = gtk_label_new (zh ? "选择主屏模块大小与分布方式，即时切换" : "Choose how modules are distributed on Home");
+  GtkWidget *title = gtk_label_new (zh ? "HomeView 表盘风格" : "HomeView Faces");
+  GtkWidget *sub = gtk_label_new (zh ? "选择表盘布局与 Liquid Glass 背景配色，即时切换" : "Choose face layout and Liquid Glass backdrop tint");
   GtkWidget *close_btn = gtk_button_new_from_icon_name ("window-close-symbolic");
   GtkWidget *row1 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
   GtkWidget *row2 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
-  const char *titles_zh[4] = { "大字模块 (默认)", "家居四控", "相册影音", "经典三栏" };
-  const char *titles_en[4] = { "Huge Modular (Default)", "Quad Home Control", "Gallery & Media", "Classic 3-Column" };
+  GtkWidget *theme_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *theme_lbl = gtk_label_new (zh ? "光影配色：" : "Glass Tint:");
+  const char *titles_zh[4] = { "居家模块 (默认)", "明亮九宫格", "光影时钟相册", "极简无边框" };
+  const char *titles_en[4] = { "Home Modular", "Home Grid", "Photo Clock", "Borderless Modular" };
   const char *descs_zh[4] = {
-    "天气与语音在左，2 个大号开关 + 媒体/相册在右",
-    "顶部浓缩气候与语音条，下方 4 个超大一键设备卡",
-    "大图回忆相册占主位，右侧聚焦播放、常用设备与语音",
-    "天气、我的家嵌套开关、相册与双格均衡排布"
+    "2×2 空调恒温主控、圆形玻璃时钟与居中图标开关",
+    "浅色清爽磁贴网格、白盘时钟与高亮开关色彩",
+    "全屏光影相册搭配超大透明玻璃数字时钟",
+    "无卡片边框的大字日期、时钟与天气极简表盘"
   };
   const char *descs_en[4] = {
-    "Weather & Voice left, 2 giant devices + Media/Photo right",
-    "Compact climate strip on top with a 2×2 giant device grid",
-    "Full-height photo canvas left with media & quick controls",
-    "Balanced 3-column HomeView bento grid with nested tiles"
+    "2×2 Thermostat hero, circular glass clock & centered icon tiles",
+    "Crisp light pastel grid with white dial & vivid active states",
+    "Full-bleed photo canvas with condensed Liquid Glass clock",
+    "Zero-border Sage Mist / Midnight typography face"
   };
+  const char *theme_ids[4] = { "dunes", "forest", "alpine", "midnight" };
+  const char *theme_zh[4] = { "香槟丝绸", "翡翠琉璃", "钴蓝光影", "琥珀暖金" };
+  const char *theme_en[4] = { "Champagne", "Emerald", "Cobalt", "Amber" };
 
   gtk_widget_add_css_class (title, "ha-overlay-title");
   gtk_label_set_xalign (GTK_LABEL (title), 0.0f);
@@ -752,7 +819,7 @@ build_layout_picker_page (HaLayerOverlay *overlay)
     gtk_widget_add_css_class (btn, "hv-layout-card");
     gtk_widget_set_hexpand (btn, TRUE);
     gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (preview), on_layout_preview_draw, overlay, NULL);
-    gtk_widget_set_size_request (preview, 290, 126);
+    gtk_widget_set_size_request (preview, 290, 118);
     g_object_set_data (G_OBJECT (preview), "ha-bento-kind", GINT_TO_POINTER (i));
 
     gtk_widget_add_css_class (t_lbl, "bento-card-head");
@@ -777,13 +844,27 @@ build_layout_picker_page (HaLayerOverlay *overlay)
 
     overlay->layout_cards[i] = btn;
     overlay->layout_badges[i] = badge;
+    overlay->layout_previews[i] = preview;
     gtk_box_append (GTK_BOX (i < 2 ? row1 : row2), btn);
+  }
+
+  gtk_widget_add_css_class (theme_lbl, "bento-card-meta");
+  gtk_box_append (GTK_BOX (theme_row), theme_lbl);
+  for (int i = 0; i < 4; i++) {
+    GtkWidget *tbtn = gtk_button_new_with_label (zh ? theme_zh[i] : theme_en[i]);
+    gtk_widget_add_css_class (tbtn, "ha-pill-button");
+    gtk_widget_set_hexpand (tbtn, TRUE);
+    g_object_set_data (G_OBJECT (tbtn), "ha-theme-id", (gpointer) theme_ids[i]);
+    g_signal_connect (tbtn, "clicked", G_CALLBACK (on_theme_chip_clicked), overlay);
+    overlay->theme_chips[i] = tbtn;
+    gtk_box_append (GTK_BOX (theme_row), tbtn);
   }
 
   sync_layout_picker_active (overlay);
   gtk_box_append (GTK_BOX (box), hdr);
   gtk_box_append (GTK_BOX (box), row1);
   gtk_box_append (GTK_BOX (box), row2);
+  gtk_box_append (GTK_BOX (box), theme_row);
   return box;
 }
 
@@ -1233,7 +1314,7 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
       populate_apps_grid (overlay);
       gtk_stack_set_visible_child_name (overlay->sheet_stack, "apps");
     } else if (mode == HA_OVERLAY_MODE_LAYOUT_PICKER) {
-      gtk_widget_set_size_request (overlay->sheet_box, 760, 540);
+      gtk_widget_set_size_request (overlay->sheet_box, 780, 575);
       sync_layout_picker_active (overlay);
       gtk_stack_set_visible_child_name (overlay->sheet_stack, "layout-picker");
     } else {

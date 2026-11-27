@@ -169,11 +169,22 @@ sync_photo_rotate_timer (HaShellApp *shell)
 }
 
 static void
+sync_surface_tone (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell->topbar != NULL && shell->dashboard != NULL) {
+    ha_layer_topbar_set_light_surface (shell->topbar,
+                                       ha_layer_dashboard_is_light_surface (shell->dashboard));
+  }
+}
+
+static void
 on_wallpaper_prefs_changed (HaWallpaper *wp, gpointer user_data)
 {
   HaShellApp *shell = user_data;
   (void) wp;
   sync_photo_rotate_timer (shell);
+  sync_surface_tone (shell);
 }
 
 static gboolean
@@ -326,6 +337,8 @@ update_clock_tick (gpointer user_data)
     ha_lockscreen_clock_format (now, &time_text, &date_text);
     if (shell->topbar != NULL)
       ha_layer_topbar_update_clock (shell->topbar, time_text, date_text);
+    if (shell->dashboard != NULL)
+      ha_layer_dashboard_tick_clock (shell->dashboard);
     if (shell->overlay != NULL) {
       ha_layer_overlay_update_clock (shell->overlay, time_text, date_text);
       if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_STANDBY)
@@ -567,6 +580,8 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   ha_layer_dashboard_set_device_callback (shell->dashboard, on_open_device_detail, shell);
   ha_layer_dashboard_set_activity_callback (shell->dashboard, note_user_activity, shell);
   ha_layer_dashboard_set_layout_picker_callback (shell->dashboard, on_open_layout_picker, shell);
+  ha_layer_dashboard_set_surface_tone_callback (shell->dashboard, sync_surface_tone, shell);
+  sync_surface_tone (shell);
   ha_layer_overlay_update_standby_info (shell->overlay,
                                         shell->weather_summary,
                                         shell->room_summary,

@@ -50,3 +50,8 @@ void ha_layer_dashboard_set_activity_callback (HaLayerDashboard         *dashboa
 void ha_layer_dashboard_set_layout_picker_callback (HaLayerDashboard         *dashboard,
                                                     HaDashboardOverlayAction  callback,
                                                     gpointer                  user_data);
+void ha_layer_dashboard_set_surface_tone_callback (HaLayerDashboard         *dashboard,
+                                                   HaDashboardOverlayAction  callback,
+                                                   gpointer                  user_data);
+void ha_layer_dashboard_tick_clock (HaLayerDashboard *dashboard);
+gboolean ha_layer_dashboard_is_light_surface (HaLayerDashboard *dashboard);

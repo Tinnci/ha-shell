@@ -133,6 +133,19 @@ ha_cairo_paint_progressive_blur (cairo_t     *cr,
 }
 
 static void
+trace_glass_shape (cairo_t *cr, int w, int h, double radius, gboolean is_circle)
+{
+  if (is_circle) {
+    double rad = MIN ((double) w, (double) h) * 0.5 - 1.0;
+    cairo_new_sub_path (cr);
+    cairo_arc (cr, (double) w * 0.5, (double) h * 0.5, MAX (2.0, rad), 0.0, 2.0 * GLASS_PI);
+    cairo_close_path (cr);
+  } else {
+    ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, radius);
+  }
+}
+
+static void
 on_glass_draw (GtkDrawingArea *area,
                cairo_t        *cr,
                int             w,
@@ -140,10 +153,10 @@ on_glass_draw (GtkDrawingArea *area,
                gpointer        user_data)
 {
   GlassSurfaceCtx *ctx = user_data;
-  cairo_surface_t *glass, *deep_glass;
+  cairo_surface_t *soft, *glass, *deep_glass;
   cairo_pattern_t *wash;
-  gboolean is_active, is_unavail, is_pending, night_glass, high_contrast;
-  gboolean is_dock, is_media, is_voice, is_mini;
+  gboolean is_active, is_unavail, is_pending, night_glass, high_contrast, light_surface;
+  gboolean is_dock, is_media, is_voice, is_mini, is_circle, is_liquid, is_pastel;
 
   if (w < 4 || h < 4)
     return;
@@ -155,13 +168,56 @@ on_glass_draw (GtkDrawingArea *area,
   is_media = gtk_widget_has_css_class (ctx->overlay, "hv-media-accent");
   is_voice = gtk_widget_has_css_class (ctx->overlay, "hv-voice-accent");
   is_mini = gtk_widget_has_css_class (ctx->overlay, "hv-mini-tile");
+  is_circle = gtk_widget_has_css_class (ctx->overlay, "hv-glass-circle");
+  is_liquid = gtk_widget_has_css_class (ctx->overlay, "hv-liquid-tile") || is_circle;
+  is_pastel = gtk_widget_has_css_class (ctx->overlay, "hv-pastel-tile");
   night_glass = ctx->wp != NULL && ha_wallpaper_get_night_glass (ctx->wp);
   high_contrast = ctx->wp != NULL && ha_wallpaper_get_high_contrast_care (ctx->wp);
+  light_surface = ctx->root_ref != NULL && gtk_widget_has_css_class (ctx->root_ref, "ha-light-surface");
 
   cairo_save (cr);
-  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, ctx->radius);
+  trace_glass_shape (cr, w, h, ctx->radius, is_circle);
   cairo_clip (cr);
 
+  /* Crisp pastel tactile tiles (Apple HomeView Home Grid face) */
+  if (is_pastel) {
+    if (is_pending) {
+      cairo_set_source_rgba (cr, 0.74, 0.84, 0.99, 1.0);
+    } else if (night_glass) {
+      if (is_active)
+        cairo_set_source_rgba (cr, 0.29, 0.24, 0.56, 1.0);
+      else if (is_voice)
+        cairo_set_source_rgba (cr, 0.18, 0.21, 0.34, 1.0);
+      else if (is_media)
+        cairo_set_source_rgba (cr, 0.31, 0.15, 0.24, 1.0);
+      else
+        cairo_set_source_rgba (cr, 0.13, 0.14, 0.18, 1.0);
+    } else {
+      if (is_active)
+        cairo_set_source_rgba (cr, 0.81, 0.78, 0.96, 1.0);
+      else if (is_voice)
+        cairo_set_source_rgba (cr, 0.86, 0.89, 0.98, 1.0);
+      else if (is_media)
+        cairo_set_source_rgba (cr, 0.96, 0.86, 0.91, 1.0);
+      else
+        cairo_set_source_rgba (cr, 0.91, 0.91, 0.94, 1.0);
+    }
+    cairo_paint (cr);
+    cairo_restore (cr);
+
+    trace_glass_shape (cr, w, h, ctx->radius, is_circle);
+    if (night_glass)
+      cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, is_active ? 0.32 : 0.14);
+    else if (is_active)
+      cairo_set_source_rgba (cr, 0.43, 0.36, 0.82, 0.36);
+    else
+      cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.75);
+    cairo_set_line_width (cr, is_active ? 1.5 : 1.0);
+    cairo_stroke (cr);
+    return;
+  }
+
+  soft = ctx->wp != NULL ? ha_wallpaper_get_soft_surface (ctx->wp) : NULL;
   glass = ctx->wp != NULL ? ha_wallpaper_get_glass_surface (ctx->wp) : NULL;
   deep_glass = ctx->wp != NULL ? ha_wallpaper_get_deep_glass_surface (ctx->wp) : NULL;
   if (glass != NULL && ctx->root_ref != NULL) {
@@ -181,25 +237,36 @@ on_glass_draw (GtkDrawingArea *area,
         bounds.origin.x = 0.0f;
         bounds.origin.y = 0.0f;
       }
-      ha_cairo_paint_surface_masked (cr, glass, bounds.origin.x, bounds.origin.y,
-                                     (double) rw, (double) rh, NULL);
-      if (deep_glass != NULL) {
-        cairo_pattern_t *prog_mask = cairo_pattern_create_linear (0.0, 0.0, 0.0, (double) h);
-        cairo_pattern_set_extend (prog_mask, CAIRO_EXTEND_PAD);
-        if (is_dock) {
-          cairo_pattern_add_color_stop_rgba (prog_mask, 0.0, 1.0, 1.0, 1.0, 0.55);
-          cairo_pattern_add_color_stop_rgba (prog_mask, 1.0, 1.0, 1.0, 1.0, 1.0);
-        } else if (is_mini) {
-          cairo_pattern_add_color_stop_rgba (prog_mask, 0.0, 1.0, 1.0, 1.0, 0.72);
-          cairo_pattern_add_color_stop_rgba (prog_mask, 1.0, 1.0, 1.0, 1.0, 1.0);
-        } else {
-          cairo_pattern_add_color_stop_rgba (prog_mask, 0.0, 1.0, 1.0, 1.0, 0.0);
-          cairo_pattern_add_color_stop_rgba (prog_mask, 0.38, 1.0, 1.0, 1.0, 0.35);
-          cairo_pattern_add_color_stop_rgba (prog_mask, 0.90, 1.0, 1.0, 1.0, 1.0);
+      if (is_liquid && soft != NULL) {
+        cairo_pattern_t *liq_mask = cairo_pattern_create_linear (0.0, 0.0, (double) w, (double) h);
+        cairo_pattern_add_color_stop_rgba (liq_mask, 0.0, 1.0, 1.0, 1.0, 0.25);
+        cairo_pattern_add_color_stop_rgba (liq_mask, 1.0, 1.0, 1.0, 1.0, 0.65);
+        ha_cairo_paint_surface_masked (cr, soft, bounds.origin.x, bounds.origin.y,
+                                       (double) rw, (double) rh, NULL);
+        ha_cairo_paint_surface_masked (cr, glass, bounds.origin.x, bounds.origin.y,
+                                       (double) rw, (double) rh, liq_mask);
+        cairo_pattern_destroy (liq_mask);
+      } else {
+        ha_cairo_paint_surface_masked (cr, glass, bounds.origin.x, bounds.origin.y,
+                                       (double) rw, (double) rh, NULL);
+        if (deep_glass != NULL) {
+          cairo_pattern_t *prog_mask = cairo_pattern_create_linear (0.0, 0.0, 0.0, (double) h);
+          cairo_pattern_set_extend (prog_mask, CAIRO_EXTEND_PAD);
+          if (is_dock) {
+            cairo_pattern_add_color_stop_rgba (prog_mask, 0.0, 1.0, 1.0, 1.0, 0.55);
+            cairo_pattern_add_color_stop_rgba (prog_mask, 1.0, 1.0, 1.0, 1.0, 1.0);
+          } else if (is_mini) {
+            cairo_pattern_add_color_stop_rgba (prog_mask, 0.0, 1.0, 1.0, 1.0, 0.72);
+            cairo_pattern_add_color_stop_rgba (prog_mask, 1.0, 1.0, 1.0, 1.0, 1.0);
+          } else {
+            cairo_pattern_add_color_stop_rgba (prog_mask, 0.0, 1.0, 1.0, 1.0, 0.0);
+            cairo_pattern_add_color_stop_rgba (prog_mask, 0.38, 1.0, 1.0, 1.0, 0.35);
+            cairo_pattern_add_color_stop_rgba (prog_mask, 0.90, 1.0, 1.0, 1.0, 1.0);
+          }
+          ha_cairo_paint_surface_masked (cr, deep_glass, bounds.origin.x, bounds.origin.y,
+                                         (double) rw, (double) rh, prog_mask);
+          cairo_pattern_destroy (prog_mask);
         }
-        ha_cairo_paint_surface_masked (cr, deep_glass, bounds.origin.x, bounds.origin.y,
-                                       (double) rw, (double) rh, prog_mask);
-        cairo_pattern_destroy (prog_mask);
       }
     }
   } else {
@@ -207,9 +274,15 @@ on_glass_draw (GtkDrawingArea *area,
     cairo_paint (cr);
   }
 
-  /* Material 3 Expressive dynamic tonal glass container wash */
-  wash = cairo_pattern_create_linear (0, 0, w * 0.65, h);
-  if (is_active) {
+  /* Apple Liquid Glass & Material 3 Expressive dynamic tonal glass container wash */
+  wash = cairo_pattern_create_linear (0, 0, w * 0.75, h);
+  if (is_liquid && is_active) {
+    double ar0, ag0, ab0;
+    ha_wallpaper_get_tonal_rgb (ctx->wp, 24.0, 0.42, 0.82, &ar0, &ag0, &ab0);
+    cairo_pattern_add_color_stop_rgba (wash, 0.0, 1.0, 0.99, 0.97, night_glass ? 0.32 : 0.42);
+    cairo_pattern_add_color_stop_rgba (wash, 0.5, ar0, ag0, ab0, night_glass ? 0.20 : 0.28);
+    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.98, 0.96, 0.94, night_glass ? 0.28 : 0.36);
+  } else if (is_active) {
     double ar0, ag0, ab0, ar1, ag1, ab1;
     ha_wallpaper_get_tonal_rgb (ctx->wp, 30.0, 0.54, 0.34, &ar0, &ag0, &ab0);
     ha_wallpaper_get_tonal_rgb (ctx->wp, 30.0, 0.54, 0.24, &ar1, &ag1, &ab1);
@@ -221,17 +294,32 @@ on_glass_draw (GtkDrawingArea *area,
     cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.04, 0.05, 0.08, 0.70);
   } else if (is_media) {
     double hc = high_contrast ? 0.10 : 0.0;
-    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.88, 0.28, 0.52, MIN (0.94, (night_glass ? 0.54 : 0.66) + hc));
-    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.62, 0.14, 0.36, MIN (0.94, (night_glass ? 0.44 : 0.54) + hc));
-    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.30, 0.07, 0.19, MIN (0.94, (night_glass ? 0.66 : 0.74) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.88, 0.28, 0.52, MIN (0.94, (night_glass ? 0.52 : 0.62) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.62, 0.14, 0.36, MIN (0.94, (night_glass ? 0.42 : 0.50) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.30, 0.07, 0.19, MIN (0.94, (night_glass ? 0.62 : 0.70) + hc));
   } else if (is_voice) {
     double hc = high_contrast ? 0.10 : 0.0;
-    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.48, 0.42, 0.94, MIN (0.94, (night_glass ? 0.50 : 0.60) + hc));
-    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.30, 0.24, 0.74, MIN (0.94, (night_glass ? 0.40 : 0.48) + hc));
-    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.15, 0.12, 0.44, MIN (0.94, (night_glass ? 0.62 : 0.70) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.48, 0.42, 0.94, MIN (0.94, (night_glass ? 0.48 : 0.58) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.30, 0.24, 0.74, MIN (0.94, (night_glass ? 0.38 : 0.46) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.15, 0.12, 0.44, MIN (0.94, (night_glass ? 0.58 : 0.66) + hc));
+  } else if (is_liquid) {
+    double hc = high_contrast ? 0.14 : 0.0;
+    if (night_glass) {
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.92, 0.95, 1.0, 0.14);
+      cairo_pattern_add_color_stop_rgba (wash, 0.48, 0.06, 0.08, 0.12, 0.32 + hc);
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.03, 0.04, 0.08, 0.48 + hc);
+    } else {
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, 1.0, 1.0, 1.0, 0.26);
+      cairo_pattern_add_color_stop_rgba (wash, 0.48, 0.18, 0.18, 0.22, 0.10 + hc);
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.08, 0.08, 0.10, 0.18 + hc);
+    }
   } else if (is_dock) {
     double dr0, dg0, db0, dr1, dg1, db1, dr2, dg2, db2;
-    if (night_glass) {
+    if (light_surface && !night_glass) {
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.94, 0.95, 0.97, 0.88);
+      cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.90, 0.92, 0.94, 0.84);
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.86, 0.88, 0.91, 0.88);
+    } else if (night_glass) {
       ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.22, &dr0, &dg0, &db0);
       ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.16, &dr1, &dg1, &db1);
       ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.12, &dr2, &dg2, &db2);
@@ -290,10 +378,17 @@ on_glass_draw (GtkDrawingArea *area,
   cairo_pattern_destroy (wash);
   cairo_restore (cr);
 
-  /* Crisp directional Material 3 Expressive Liquid Glass rim + top specular glint */
-  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, ctx->radius);
+  /* Crisp directional Apple Liquid Glass specular rim */
+  trace_glass_shape (cr, w, h, ctx->radius, is_circle);
   if (is_pending) {
     cairo_set_source_rgba (cr, 0.53, 0.80, 1.0, 0.88);
+  } else if (is_liquid && !is_media && !is_voice) {
+    cairo_pattern_t *rim = cairo_pattern_create_linear (0.0, 0.0, w, h);
+    cairo_pattern_add_color_stop_rgba (rim, 0.0, 1.0, 1.0, 1.0, is_active ? 0.94 : 0.84);
+    cairo_pattern_add_color_stop_rgba (rim, 0.45, 0.96, 0.98, 1.0, 0.24);
+    cairo_pattern_add_color_stop_rgba (rim, 1.0, 1.0, 1.0, 1.0, is_active ? 0.72 : 0.58);
+    cairo_set_source (cr, rim);
+    cairo_pattern_destroy (rim);
   } else if (is_active) {
     double br, bg_c, bb;
     ha_wallpaper_get_tonal_rgb (ctx->wp, 30.0, 0.72, 0.74, &br, &bg_c, &bb);
@@ -331,16 +426,18 @@ on_glass_draw (GtkDrawingArea *area,
     cairo_set_source (cr, rim);
     cairo_pattern_destroy (rim);
   }
-  cairo_set_line_width (cr, (is_active || is_pending) ? 1.5 : 1.0);
+  cairo_set_line_width (cr, (is_active || is_pending || is_liquid) ? 1.5 : 1.0);
   cairo_stroke (cr);
 
-  double glint_inset = MIN (ctx->radius * 1.15, w * 0.45);
-  if (w > glint_inset * 2.0 + 4.0) {
-    cairo_move_to (cr, glint_inset, 1.5);
-    cairo_line_to (cr, w - glint_inset, 1.5);
-    cairo_set_source_rgba (cr, 0.97, 0.99, 1.0, is_unavail ? 0.12 : (night_glass ? 0.32 : 0.46));
-    cairo_set_line_width (cr, 1.0);
-    cairo_stroke (cr);
+  if (!is_circle) {
+    double glint_inset = MIN (ctx->radius * 1.15, w * 0.45);
+    if (w > glint_inset * 2.0 + 4.0) {
+      cairo_move_to (cr, glint_inset, 1.5);
+      cairo_line_to (cr, w - glint_inset, 1.5);
+      cairo_set_source_rgba (cr, 0.97, 0.99, 1.0, is_unavail ? 0.12 : (night_glass ? 0.32 : 0.48));
+      cairo_set_line_width (cr, 1.0);
+      cairo_stroke (cr);
+    }
   }
 }
 
