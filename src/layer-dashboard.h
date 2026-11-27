@@ -47,3 +47,6 @@ void ha_layer_dashboard_set_device_callback (HaLayerDashboard          *dashboar
 void ha_layer_dashboard_set_activity_callback (HaLayerDashboard         *dashboard,
                                                HaDashboardOverlayAction  callback,
                                                gpointer                  user_data);
+void ha_layer_dashboard_set_layout_picker_callback (HaLayerDashboard         *dashboard,
+                                                    HaDashboardOverlayAction  callback,
+                                                    gpointer                  user_data);

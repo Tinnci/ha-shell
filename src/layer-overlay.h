@@ -17,6 +17,7 @@ typedef enum {
   HA_OVERLAY_MODE_STANDBY,
   HA_OVERLAY_MODE_SETTINGS,
   HA_OVERLAY_MODE_DEVICE,
+  HA_OVERLAY_MODE_LAYOUT_PICKER,
 } HaOverlayMode;
 
 typedef struct _HaLayerOverlay HaLayerOverlay;

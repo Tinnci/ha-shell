@@ -396,6 +396,17 @@ on_open_standby (gpointer user_data)
 }
 
 static void
+on_open_layout_picker (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  note_user_activity (shell);
+  if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_LAYOUT_PICKER)
+    ha_layer_overlay_hide (shell->overlay);
+  else
+    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_LAYOUT_PICKER);
+}
+
+static void
 on_screensaver_changed (gboolean active, gpointer user_data)
 {
   HaShellApp *shell = user_data;
@@ -549,11 +560,13 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   shell->toplevels = ha_toplevel_manager_new (on_toplevels_changed, shell);
   ha_toplevel_manager_start_gdk (shell->toplevels, gdk_display_get_default ());
   ha_layer_topbar_set_home_callback (shell->topbar, on_home_clicked, shell);
+  ha_layer_topbar_set_layout_callback (shell->topbar, on_open_layout_picker, shell);
   ha_layer_topbar_update_running_apps (shell->topbar, ha_toplevel_manager_get_count (shell->toplevels));
   ha_layer_overlay_set_toplevel_manager (shell->overlay, shell->toplevels);
   ha_layer_overlay_set_refresh_callback (shell->overlay, on_overlay_refresh_dashboard, shell);
   ha_layer_dashboard_set_device_callback (shell->dashboard, on_open_device_detail, shell);
   ha_layer_dashboard_set_activity_callback (shell->dashboard, note_user_activity, shell);
+  ha_layer_dashboard_set_layout_picker_callback (shell->dashboard, on_open_layout_picker, shell);
   ha_layer_overlay_update_standby_info (shell->overlay,
                                         shell->weather_summary,
                                         shell->room_summary,

@@ -22,7 +22,9 @@ struct _HaLayerTopbar {
   HaTopbarActionFunc on_voice_clicked;
   HaTopbarActionFunc on_settings_clicked;
   HaTopbarActionFunc on_home_clicked;
+  HaTopbarActionFunc on_layout_clicked;
   gpointer home_user_data;
+  gpointer layout_user_data;
   gpointer user_data;
 };
 
@@ -48,6 +50,14 @@ on_home_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
   (void) button;
   if (topbar->on_home_clicked != NULL)
     topbar->on_home_clicked (topbar->home_user_data);
+}
+
+static void
+on_layout_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
+{
+  (void) button;
+  if (topbar->on_layout_clicked != NULL)
+    topbar->on_layout_clicked (topbar->layout_user_data);
 }
 
 static void
@@ -136,6 +146,21 @@ ha_layer_topbar_new (GtkApplication     *app,
   gtk_widget_set_visible (topbar->voice_button, FALSE);
   g_signal_connect (topbar->voice_button, "clicked", G_CALLBACK (on_voice_button_clicked), topbar);
   gtk_box_append (GTK_BOX (right_box), topbar->voice_button);
+
+  {
+    GtkWidget *lbtn = gtk_button_new ();
+    GtkWidget *lbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
+    GtkWidget *lic = gtk_image_new_from_icon_name ("view-grid-symbolic");
+    gtk_image_set_pixel_size (GTK_IMAGE (lic), 14);
+    gtk_widget_add_css_class (lbtn, "ha-pill-button");
+    gtk_widget_add_css_class (lbtn, "ha-topbar-sys-btn");
+    gtk_box_append (GTK_BOX (lbox), lic);
+    gtk_box_append (GTK_BOX (lbox), gtk_label_new (zh ? "布局" : "Layout"));
+    gtk_button_set_child (GTK_BUTTON (lbtn), lbox);
+    gtk_widget_set_tooltip_text (lbtn, zh ? "切换桌面 Bento 布局风格" : "Switch Bento Grid Style");
+    g_signal_connect (lbtn, "clicked", G_CALLBACK (on_layout_button_clicked), topbar);
+    gtk_box_append (GTK_BOX (right_box), lbtn);
+  }
 
   topbar->sys_btn = gtk_button_new ();
   gtk_widget_add_css_class (topbar->sys_btn, "ha-pill-button");
@@ -258,6 +283,16 @@ ha_layer_topbar_set_home_callback (HaLayerTopbar      *topbar,
   g_return_if_fail (topbar != NULL);
   topbar->on_home_clicked = on_home_clicked;
   topbar->home_user_data = user_data;
+}
+
+void
+ha_layer_topbar_set_layout_callback (HaLayerTopbar      *topbar,
+                                     HaTopbarActionFunc  on_layout_clicked,
+                                     gpointer            user_data)
+{
+  g_return_if_fail (topbar != NULL);
+  topbar->on_layout_clicked = on_layout_clicked;
+  topbar->layout_user_data = user_data;
 }
 
 void

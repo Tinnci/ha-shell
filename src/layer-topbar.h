@@ -37,5 +37,9 @@ void ha_layer_topbar_set_home_callback (HaLayerTopbar      *topbar,
                                         HaTopbarActionFunc  on_home_clicked,
                                         gpointer            user_data);
 
+void ha_layer_topbar_set_layout_callback (HaLayerTopbar      *topbar,
+                                          HaTopbarActionFunc  on_layout_clicked,
+                                          gpointer            user_data);
+
 void ha_layer_topbar_update_running_apps (HaLayerTopbar *topbar,
                                           guint          running_count);

@@ -19,6 +19,7 @@ struct _HaWallpaper {
   int height;
   HaWallpaperPreset preset;
   HaStandbyStyle standby_style;
+  HaBentoLayout bento_layout;
   int hue;
   int lightness;
   gboolean night_glass;
@@ -432,6 +433,7 @@ ha_wallpaper_new (int width, int height)
   wp->height = MAX (128, height);
   wp->preset = HA_WALLPAPER_PRESET_DUNES;
   wp->standby_style = HA_STANDBY_STYLE_MINIMAL;
+  wp->bento_layout = HA_BENTO_LAYOUT_MODULAR;
   wp->hue = 218;
   wp->lightness = 42;
   wp->night_glass = FALSE;
@@ -645,6 +647,49 @@ ha_wallpaper_set_standby_style_id (HaWallpaper *wp, const char *style_id)
   if (g_strcmp0 (style_id, "minimal") == 0) ha_wallpaper_set_standby_style (wp, HA_STANDBY_STYLE_MINIMAL);
   else if (g_strcmp0 (style_id, "editorial") == 0) ha_wallpaper_set_standby_style (wp, HA_STANDBY_STYLE_EDITORIAL);
   else if (g_strcmp0 (style_id, "photo-frame") == 0) ha_wallpaper_set_standby_style (wp, HA_STANDBY_STYLE_PHOTO_FRAME);
+  else return FALSE;
+  return TRUE;
+}
+
+HaBentoLayout
+ha_wallpaper_get_bento_layout (const HaWallpaper *wp)
+{
+  return wp != NULL ? wp->bento_layout : HA_BENTO_LAYOUT_MODULAR;
+}
+
+const char *
+ha_wallpaper_get_bento_layout_id (const HaWallpaper *wp)
+{
+  g_return_val_if_fail (wp != NULL, "modular");
+  switch (wp->bento_layout) {
+  case HA_BENTO_LAYOUT_HOME_FOCUS: return "home-focus";
+  case HA_BENTO_LAYOUT_GALLERY: return "gallery";
+  case HA_BENTO_LAYOUT_CLASSIC: return "classic";
+  case HA_BENTO_LAYOUT_MODULAR:
+  default: return "modular";
+  }
+}
+
+void
+ha_wallpaper_set_bento_layout (HaWallpaper *wp, HaBentoLayout layout)
+{
+  g_return_if_fail (wp != NULL);
+  if (layout < HA_BENTO_LAYOUT_MODULAR || layout > HA_BENTO_LAYOUT_CLASSIC)
+    layout = HA_BENTO_LAYOUT_MODULAR;
+  if (wp->bento_layout == layout)
+    return;
+  wp->bento_layout = layout;
+  notify_listeners (wp);
+}
+
+gboolean
+ha_wallpaper_set_bento_layout_id (HaWallpaper *wp, const char *layout_id)
+{
+  g_return_val_if_fail (wp != NULL, FALSE);
+  if (g_strcmp0 (layout_id, "modular") == 0) ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_MODULAR);
+  else if (g_strcmp0 (layout_id, "home-focus") == 0) ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_HOME_FOCUS);
+  else if (g_strcmp0 (layout_id, "gallery") == 0) ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_GALLERY);
+  else if (g_strcmp0 (layout_id, "classic") == 0) ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_CLASSIC);
   else return FALSE;
   return TRUE;
 }
@@ -888,6 +933,8 @@ ha_wallpaper_load_prefs_from (HaWallpaper *wp, const char *path)
     ha_wallpaper_set_preset_id (wp, json_object_get_string_member (obj, "preset"));
   if (json_object_has_member (obj, "standby_style"))
     ha_wallpaper_set_standby_style_id (wp, json_object_get_string_member (obj, "standby_style"));
+  if (json_object_has_member (obj, "bento_layout"))
+    ha_wallpaper_set_bento_layout_id (wp, json_object_get_string_member (obj, "bento_layout"));
   if (json_object_has_member (obj, "photo_rotate_s"))
     ha_wallpaper_set_photo_rotate_s (wp, (int) json_object_get_int_member (obj, "photo_rotate_s"));
   if (json_object_has_member (obj, "standby_timeout_s"))
@@ -948,6 +995,8 @@ ha_wallpaper_save_prefs_to (const HaWallpaper *wp, const char *path)
   json_builder_add_boolean_value (b, wp->high_contrast_care);
   json_builder_set_member_name (b, "standby_style");
   json_builder_add_string_value (b, ha_wallpaper_get_standby_style_id (wp));
+  json_builder_set_member_name (b, "bento_layout");
+  json_builder_add_string_value (b, ha_wallpaper_get_bento_layout_id (wp));
   json_builder_set_member_name (b, "photo_rotate_s");
   json_builder_add_int_value (b, wp->photo_rotate_s);
   json_builder_set_member_name (b, "standby_timeout_s");

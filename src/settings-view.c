@@ -20,6 +20,7 @@ struct _HaSettingsView {
   AdwSwitchRow *night_glass_row;
   AdwSwitchRow *bedside_dim_row;
   AdwSwitchRow *high_contrast_row;
+  GtkDropDown *bento_layout_dropdown;
   GtkDropDown *standby_dropdown;
   GtkDropDown *standby_timeout_dropdown;
   GtkDropDown *photo_rotate_dropdown;
@@ -160,6 +161,18 @@ on_high_contrast_toggled (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
   if (s->syncing || s->wallpaper == NULL)
     return;
   ha_wallpaper_set_high_contrast_care (s->wallpaper, adw_switch_row_get_active (ADW_SWITCH_ROW (obj)));
+  ha_wallpaper_save_prefs (s->wallpaper);
+}
+
+static void
+on_bento_layout_changed (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
+{
+  guint sel;
+  (void) pspec;
+  if (s->syncing || s->wallpaper == NULL)
+    return;
+  sel = gtk_drop_down_get_selected (GTK_DROP_DOWN (obj));
+  ha_wallpaper_set_bento_layout (s->wallpaper, (HaBentoLayout) MIN (sel, 3u));
   ha_wallpaper_save_prefs (s->wallpaper);
 }
 
@@ -386,7 +399,11 @@ static void
 on_wp_changed (HaWallpaper *wp, gpointer user_data)
 {
   HaSettingsView *s = user_data;
-  (void) wp;
+  if (wp != NULL && s->bento_layout_dropdown != NULL && !s->syncing) {
+    s->syncing = TRUE;
+    gtk_drop_down_set_selected (s->bento_layout_dropdown, (guint) ha_wallpaper_get_bento_layout (wp));
+    s->syncing = FALSE;
+  }
   if (GTK_IS_WIDGET (s->mini_preview))
     gtk_widget_queue_draw (GTK_WIDGET (s->mini_preview));
 }
@@ -546,6 +563,21 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_action_row_set_subtitle (ADW_ACTION_ROW (s->high_contrast_row), zh ? "增强大字 Bento 卡片底色对比度，更易阅读" : "Higher opacity frosted cards for easier reading");
     g_signal_connect (s->high_contrast_row, "notify::active", G_CALLBACK (on_high_contrast_toggled), s);
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), GTK_WIDGET (s->high_contrast_row));
+
+    const char *bento_styles[] = {
+      zh ? "大字模块 (默认)" : "Huge Modular",
+      zh ? "家居四控" : "Quad Home",
+      zh ? "相册影音" : "Gallery & Media",
+      zh ? "经典三栏" : "Classic 3-Col",
+      NULL,
+    };
+    GtkWidget *r_bento = adw_action_row_new ();
+    s->bento_layout_dropdown = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (bento_styles));
+    gtk_widget_set_valign (GTK_WIDGET (s->bento_layout_dropdown), GTK_ALIGN_CENTER);
+    g_signal_connect (s->bento_layout_dropdown, "notify::selected", G_CALLBACK (on_bento_layout_changed), s);
+    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (r_bento), zh ? "桌面 Bento 布局" : "Bento Grid Layout");
+    adw_action_row_add_suffix (ADW_ACTION_ROW (r_bento), GTK_WIDGET (s->bento_layout_dropdown));
+    adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), r_bento);
 
     const char *styles[] = { zh ? "极简时钟" : "Minimal", zh ? "大字排版" : "Editorial", zh ? "照片画框" : "Photo Frame", NULL };
     GtkWidget *r_style = adw_action_row_new ();
@@ -718,6 +750,7 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_switch_row_set_active (s->night_glass_row, ha_wallpaper_get_night_glass (s->wallpaper));
     adw_switch_row_set_active (s->bedside_dim_row, ha_wallpaper_get_bedside_night_dim (s->wallpaper));
     adw_switch_row_set_active (s->high_contrast_row, ha_wallpaper_get_high_contrast_care (s->wallpaper));
+    gtk_drop_down_set_selected (s->bento_layout_dropdown, (guint) ha_wallpaper_get_bento_layout (s->wallpaper));
     gtk_drop_down_set_selected (s->standby_dropdown, (guint) ha_wallpaper_get_standby_style (s->wallpaper));
     gtk_drop_down_set_selected (s->standby_timeout_dropdown,
                                 find_int_option (STANDBY_TIMEOUT_VALUES,

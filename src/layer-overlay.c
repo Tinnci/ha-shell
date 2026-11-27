@@ -52,6 +52,10 @@ struct _HaLayerOverlay {
   GtkLabel *standby_hint;
   gboolean standby_bedside;
 
+  /* Style menu (Bento grid layout picker) */
+  GtkWidget *layout_cards[4];
+  GtkWidget *layout_badges[4];
+
   HaSettingsView *settings_view;
   HaDbusCompat *dbus_compat;
   HaWallpaper *wallpaper;
@@ -194,12 +198,15 @@ apply_standby_style_classes (HaLayerOverlay *overlay)
   }
 }
 
+static void sync_layout_picker_active (HaLayerOverlay *overlay);
+
 static void
 on_wp_changed (HaWallpaper *wp, gpointer user_data)
 {
   HaLayerOverlay *overlay = user_data;
   (void) wp;
   apply_standby_style_classes (overlay);
+  sync_layout_picker_active (overlay);
   if (GTK_IS_WIDGET (overlay->standby_bg))
     gtk_widget_queue_draw (overlay->standby_bg);
 }
@@ -550,6 +557,236 @@ on_cc_settings_clicked (GtkButton *btn, HaLayerOverlay *overlay)
   ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_SETTINGS);
 }
 
+static void
+on_cc_layout_clicked (GtkButton *btn, HaLayerOverlay *overlay)
+{
+  (void) btn;
+  ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_LAYOUT_PICKER);
+}
+
+static void
+draw_preview_tile (cairo_t *cr, double x, double y, double w, double h,
+                   double r, double g, double b, double a)
+{
+  ha_cairo_smooth_rounded_rect (cr, x, y, w, h, 8.0);
+  cairo_set_source_rgba (cr, r, g, b, a);
+  cairo_fill_preserve (cr);
+  cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.44);
+  cairo_set_line_width (cr, 1.0);
+  cairo_stroke (cr);
+}
+
+static void
+on_layout_preview_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer user_data)
+{
+  HaLayerOverlay *overlay = user_data;
+  HaBentoLayout kind = (HaBentoLayout) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (area), "ha-bento-kind"));
+  cairo_surface_t *surf = overlay->wallpaper != NULL ? ha_wallpaper_get_base_surface (overlay->wallpaper) : NULL;
+  double m = 10.0, g = 6.0;
+  double dw = (double) w - m * 2.0;
+  double dh = (double) h - m * 2.0;
+
+  if (w < 12 || h < 12)
+    return;
+
+  cairo_save (cr);
+  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, 14.0);
+  cairo_clip (cr);
+
+  if (surf != NULL) {
+    int sw = cairo_image_surface_get_width (surf);
+    int sh = cairo_image_surface_get_height (surf);
+    cairo_save (cr);
+    cairo_scale (cr, (double) w / (double) sw, (double) h / (double) sh);
+    cairo_set_source_surface (cr, surf, 0, 0);
+    cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
+    cairo_paint (cr);
+    cairo_restore (cr);
+  } else {
+    cairo_set_source_rgb (cr, 0.20, 0.25, 0.34);
+    cairo_paint (cr);
+  }
+
+  switch (kind) {
+  case HA_BENTO_LAYOUT_HOME_FOCUS: {
+    double top_h = dh * 0.24;
+    double bot_h = (dh - top_h - g * 2.0) * 0.5;
+    double hw = (dw - g) * 0.5;
+    draw_preview_tile (cr, m, m, dw * 0.66 - g * 0.5, top_h, 0.92, 0.95, 1.0, 0.34);
+    draw_preview_tile (cr, m + dw * 0.66 + g * 0.5, m, dw * 0.34 - g * 0.5, top_h, 0.42, 0.36, 0.92, 0.68);
+    draw_preview_tile (cr, m, m + top_h + g, hw, bot_h, 0.95, 0.97, 1.0, 0.42);
+    draw_preview_tile (cr, m + hw + g, m + top_h + g, hw, bot_h, 0.95, 0.97, 1.0, 0.42);
+    draw_preview_tile (cr, m, m + top_h + g * 2.0 + bot_h, hw, bot_h, 0.95, 0.97, 1.0, 0.42);
+    draw_preview_tile (cr, m + hw + g, m + top_h + g * 2.0 + bot_h, hw, bot_h, 0.95, 0.97, 1.0, 0.42);
+    break;
+  }
+  case HA_BENTO_LAYOUT_GALLERY: {
+    double lw = dw * 0.58;
+    double rw = dw - lw - g;
+    double rh = (dh - g * 2.0) / 3.0;
+    draw_preview_tile (cr, m, m, lw, dh, 0.98, 0.96, 0.90, 0.14);
+    draw_preview_tile (cr, m + lw + g, m, rw, rh * 1.15, 0.84, 0.22, 0.48, 0.72);
+    draw_preview_tile (cr, m + lw + g, m + rh * 1.15 + g, (rw - g) * 0.5, rh * 0.95, 0.95, 0.97, 1.0, 0.40);
+    draw_preview_tile (cr, m + lw + g + (rw + g) * 0.5, m + rh * 1.15 + g, (rw - g) * 0.5, rh * 0.95, 0.95, 0.97, 1.0, 0.40);
+    draw_preview_tile (cr, m + lw + g, m + rh * 2.10 + g * 2.0, rw, dh - (rh * 2.10 + g * 2.0), 0.42, 0.36, 0.92, 0.68);
+    break;
+  }
+  case HA_BENTO_LAYOUT_CLASSIC: {
+    double cw = (dw - g * 2.0) / 3.0;
+    double hh = (dh - g) * 0.5;
+    double sw = (cw - g) * 0.5;
+    draw_preview_tile (cr, m, m, cw, dh, 0.95, 0.97, 1.0, 0.34);
+    draw_preview_tile (cr, m + cw + g, m, cw, dh, 0.95, 0.97, 1.0, 0.40);
+    draw_preview_tile (cr, m + (cw + g) * 2.0, m, cw, hh, 0.98, 0.96, 0.90, 0.16);
+    draw_preview_tile (cr, m + (cw + g) * 2.0, m + hh + g, sw, hh, 0.84, 0.22, 0.48, 0.72);
+    draw_preview_tile (cr, m + (cw + g) * 2.0 + sw + g, m + hh + g, sw, hh, 0.42, 0.36, 0.92, 0.68);
+    break;
+  }
+  case HA_BENTO_LAYOUT_MODULAR:
+  default: {
+    double lw = dw * 0.37;
+    double rw = dw - lw - g;
+    double qh = (dh - g) * 0.5;
+    double qw = (rw - g) * 0.5;
+    draw_preview_tile (cr, m, m, lw, dh * 0.66 - g * 0.5, 0.95, 0.97, 1.0, 0.36);
+    draw_preview_tile (cr, m, m + dh * 0.66 + g * 0.5, lw, dh * 0.34 - g * 0.5, 0.42, 0.36, 0.92, 0.68);
+    draw_preview_tile (cr, m + lw + g, m, qw, qh, 0.95, 0.97, 1.0, 0.42);
+    draw_preview_tile (cr, m + lw + g + qw + g, m, qw, qh, 0.95, 0.97, 1.0, 0.42);
+    draw_preview_tile (cr, m + lw + g, m + qh + g, qw, qh, 0.84, 0.22, 0.48, 0.72);
+    draw_preview_tile (cr, m + lw + g + qw + g, m + qh + g, qw, qh, 0.98, 0.96, 0.90, 0.16);
+    break;
+  }
+  }
+  cairo_restore (cr);
+
+  ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, 14.0);
+  cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.26);
+  cairo_set_line_width (cr, 1.0);
+  cairo_stroke (cr);
+}
+
+static void
+sync_layout_picker_active (HaLayerOverlay *overlay)
+{
+  HaBentoLayout cur = overlay->wallpaper != NULL
+    ? ha_wallpaper_get_bento_layout (overlay->wallpaper)
+    : HA_BENTO_LAYOUT_MODULAR;
+
+  for (int i = 0; i < 4; i++) {
+    gboolean sel = ((HaBentoLayout) i == cur);
+    if (overlay->layout_cards[i] != NULL) {
+      if (sel)
+        gtk_widget_add_css_class (overlay->layout_cards[i], "active");
+      else
+        gtk_widget_remove_css_class (overlay->layout_cards[i], "active");
+    }
+    if (overlay->layout_badges[i] != NULL)
+      gtk_widget_set_visible (overlay->layout_badges[i], sel);
+  }
+}
+
+static void
+on_layout_card_clicked (GtkButton *btn, HaLayerOverlay *overlay)
+{
+  HaBentoLayout layout = (HaBentoLayout) GPOINTER_TO_INT (g_object_get_data (G_OBJECT (btn), "ha-bento-kind"));
+  if (overlay->wallpaper != NULL) {
+    ha_wallpaper_set_bento_layout (overlay->wallpaper, layout);
+    ha_wallpaper_save_prefs (overlay->wallpaper);
+  }
+  sync_layout_picker_active (overlay);
+}
+
+static GtkWidget *
+build_layout_picker_page (HaLayerOverlay *overlay)
+{
+  gboolean zh = ha_i18n_language_is_zh ();
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
+  GtkWidget *hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkWidget *title_col = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
+  GtkWidget *title = gtk_label_new (zh ? "桌面布局风格" : "Bento Grid Styles");
+  GtkWidget *sub = gtk_label_new (zh ? "选择主屏模块大小与分布方式，即时切换" : "Choose how modules are distributed on Home");
+  GtkWidget *close_btn = gtk_button_new_from_icon_name ("window-close-symbolic");
+  GtkWidget *row1 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
+  GtkWidget *row2 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
+  const char *titles_zh[4] = { "大字模块 (默认)", "家居四控", "相册影音", "经典三栏" };
+  const char *titles_en[4] = { "Huge Modular (Default)", "Quad Home Control", "Gallery & Media", "Classic 3-Column" };
+  const char *descs_zh[4] = {
+    "天气与语音在左，2 个大号开关 + 媒体/相册在右",
+    "顶部浓缩气候与语音条，下方 4 个超大一键设备卡",
+    "大图回忆相册占主位，右侧聚焦播放、常用设备与语音",
+    "天气、我的家嵌套开关、相册与双格均衡排布"
+  };
+  const char *descs_en[4] = {
+    "Weather & Voice left, 2 giant devices + Media/Photo right",
+    "Compact climate strip on top with a 2×2 giant device grid",
+    "Full-height photo canvas left with media & quick controls",
+    "Balanced 3-column HomeView bento grid with nested tiles"
+  };
+
+  gtk_widget_add_css_class (title, "ha-overlay-title");
+  gtk_label_set_xalign (GTK_LABEL (title), 0.0f);
+  gtk_widget_add_css_class (sub, "bento-card-meta");
+  gtk_label_set_xalign (GTK_LABEL (sub), 0.0f);
+  gtk_widget_set_hexpand (title_col, TRUE);
+  gtk_box_append (GTK_BOX (title_col), title);
+  gtk_box_append (GTK_BOX (title_col), sub);
+
+  gtk_widget_add_css_class (close_btn, "ha-pill-button");
+  gtk_widget_set_valign (close_btn, GTK_ALIGN_CENTER);
+  g_signal_connect (close_btn, "clicked", G_CALLBACK (on_close_clicked), overlay);
+  gtk_box_append (GTK_BOX (hdr), title_col);
+  gtk_box_append (GTK_BOX (hdr), close_btn);
+
+  gtk_box_set_homogeneous (GTK_BOX (row1), TRUE);
+  gtk_box_set_homogeneous (GTK_BOX (row2), TRUE);
+
+  for (int i = 0; i < 4; i++) {
+    GtkWidget *btn = gtk_button_new ();
+    GtkWidget *card = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+    GtkWidget *preview = gtk_drawing_area_new ();
+    GtkWidget *meta_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *t_lbl = gtk_label_new (zh ? titles_zh[i] : titles_en[i]);
+    GtkWidget *badge = gtk_label_new (zh ? "当前" : "Active");
+    GtkWidget *d_lbl = gtk_label_new (zh ? descs_zh[i] : descs_en[i]);
+
+    gtk_widget_add_css_class (btn, "hv-layout-card");
+    gtk_widget_set_hexpand (btn, TRUE);
+    gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (preview), on_layout_preview_draw, overlay, NULL);
+    gtk_widget_set_size_request (preview, 290, 126);
+    g_object_set_data (G_OBJECT (preview), "ha-bento-kind", GINT_TO_POINTER (i));
+
+    gtk_widget_add_css_class (t_lbl, "bento-card-head");
+    gtk_label_set_xalign (GTK_LABEL (t_lbl), 0.0f);
+    gtk_widget_set_hexpand (t_lbl, TRUE);
+    gtk_widget_add_css_class (badge, "hv-layout-active-badge");
+    gtk_widget_set_visible (badge, FALSE);
+
+    gtk_widget_add_css_class (d_lbl, "bento-metric-cap");
+    gtk_label_set_xalign (GTK_LABEL (d_lbl), 0.0f);
+    gtk_label_set_wrap (GTK_LABEL (d_lbl), TRUE);
+
+    gtk_box_append (GTK_BOX (meta_row), t_lbl);
+    gtk_box_append (GTK_BOX (meta_row), badge);
+    gtk_box_append (GTK_BOX (card), preview);
+    gtk_box_append (GTK_BOX (card), meta_row);
+    gtk_box_append (GTK_BOX (card), d_lbl);
+    gtk_button_set_child (GTK_BUTTON (btn), card);
+
+    g_object_set_data (G_OBJECT (btn), "ha-bento-kind", GINT_TO_POINTER (i));
+    g_signal_connect (btn, "clicked", G_CALLBACK (on_layout_card_clicked), overlay);
+
+    overlay->layout_cards[i] = btn;
+    overlay->layout_badges[i] = badge;
+    gtk_box_append (GTK_BOX (i < 2 ? row1 : row2), btn);
+  }
+
+  sync_layout_picker_active (overlay);
+  gtk_box_append (GTK_BOX (box), hdr);
+  gtk_box_append (GTK_BOX (box), row1);
+  gtk_box_append (GTK_BOX (box), row2);
+  return box;
+}
+
 static GtkWidget *
 build_controls_page (HaLayerOverlay *overlay)
 {
@@ -562,7 +799,7 @@ build_controls_page (HaLayerOverlay *overlay)
   GtkWidget *row1 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   GtkWidget *row2 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   GtkWidget *row3 = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-  GtkWidget *standby_btn, *sleep_btn, *set_btn;
+  GtkWidget *standby_btn, *sleep_btn, *layout_btn, *set_btn;
 
   gtk_widget_add_css_class (title, "ha-overlay-title");
   gtk_widget_set_hexpand (title, TRUE);
@@ -592,17 +829,21 @@ build_controls_page (HaLayerOverlay *overlay)
   gtk_box_append (GTK_BOX (row2), make_cc_action_btn (zh ? "增大音量" : "Volume +", "/voice/audio/volume/up", overlay));
 
   gtk_box_set_homogeneous (GTK_BOX (row3), TRUE);
-  standby_btn = gtk_button_new_with_label (zh ? "待机表盘" : "Standby Clock");
-  sleep_btn = gtk_button_new_with_label (zh ? "息屏待机" : "Sleep Display");
+  standby_btn = gtk_button_new_with_label (zh ? "待机表盘" : "Standby");
+  sleep_btn = gtk_button_new_with_label (zh ? "息屏待机" : "Sleep");
+  layout_btn = gtk_button_new_with_label (zh ? "桌面布局…" : "Layout…");
   set_btn = gtk_button_new_with_label (zh ? "完整设置…" : "Settings…");
   gtk_widget_add_css_class (standby_btn, "ha-pill-button");
   gtk_widget_add_css_class (sleep_btn, "ha-pill-button");
+  gtk_widget_add_css_class (layout_btn, "ha-pill-button");
   gtk_widget_add_css_class (set_btn, "ha-pill-button");
   g_signal_connect (standby_btn, "clicked", G_CALLBACK (on_cc_standby_clicked), overlay);
   g_signal_connect (sleep_btn, "clicked", G_CALLBACK (on_sleep_clicked), overlay);
+  g_signal_connect (layout_btn, "clicked", G_CALLBACK (on_cc_layout_clicked), overlay);
   g_signal_connect (set_btn, "clicked", G_CALLBACK (on_cc_settings_clicked), overlay);
   gtk_box_append (GTK_BOX (row3), standby_btn);
   gtk_box_append (GTK_BOX (row3), sleep_btn);
+  gtk_box_append (GTK_BOX (row3), layout_btn);
   gtk_box_append (GTK_BOX (row3), set_btn);
 
   gtk_box_append (GTK_BOX (box), hdr);
@@ -918,6 +1159,7 @@ ha_layer_overlay_new (GtkApplication *app,
   gtk_stack_add_named (overlay->sheet_stack, build_voice_page (overlay), "voice");
   gtk_stack_add_named (overlay->sheet_stack, build_apps_page (overlay), "apps");
   gtk_stack_add_named (overlay->sheet_stack, build_device_page (overlay), "device");
+  gtk_stack_add_named (overlay->sheet_stack, build_layout_picker_page (overlay), "layout-picker");
 
   overlay->settings_view = ha_settings_view_new (wallpaper, dbus_compat,
                                                  on_settings_close,
@@ -990,6 +1232,10 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
       populate_recents (overlay);
       populate_apps_grid (overlay);
       gtk_stack_set_visible_child_name (overlay->sheet_stack, "apps");
+    } else if (mode == HA_OVERLAY_MODE_LAYOUT_PICKER) {
+      gtk_widget_set_size_request (overlay->sheet_box, 760, 540);
+      sync_layout_picker_active (overlay);
+      gtk_stack_set_visible_child_name (overlay->sheet_stack, "layout-picker");
     } else {
       gtk_widget_set_size_request (overlay->sheet_box, 540, -1);
       if (mode == HA_OVERLAY_MODE_CONTROLS) {

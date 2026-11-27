@@ -59,6 +59,15 @@ test_prefs_roundtrip (void)
   ha_wallpaper_set_bedside_night_dim (a, FALSE);
   ha_wallpaper_set_high_contrast_care (a, TRUE);
   g_assert_true (ha_wallpaper_set_standby_style_id (a, "editorial"));
+  g_assert_true (ha_wallpaper_set_bento_layout_id (a, "home-focus"));
+  g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_HOME_FOCUS);
+  g_assert_true (ha_wallpaper_set_bento_layout_id (a, "gallery"));
+  g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_GALLERY);
+  g_assert_true (ha_wallpaper_set_bento_layout_id (a, "classic"));
+  g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_CLASSIC);
+  g_assert_true (ha_wallpaper_set_bento_layout_id (a, "modular"));
+  g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_MODULAR);
+  g_assert_true (ha_wallpaper_set_bento_layout_id (a, "home-focus"));
   ha_wallpaper_set_photo_rotate_s (a, 60);
   ha_wallpaper_set_standby_timeout_s (a, 600);
   g_assert_true (ha_wallpaper_toggle_pinned_app (a, "org.gnome.Console.desktop"));
@@ -75,6 +84,8 @@ test_prefs_roundtrip (void)
   g_assert_false (ha_wallpaper_get_bedside_night_dim (b));
   g_assert_true (ha_wallpaper_get_high_contrast_care (b));
   g_assert_cmpstr (ha_wallpaper_get_standby_style_id (b), ==, "editorial");
+  g_assert_cmpstr (ha_wallpaper_get_bento_layout_id (b), ==, "home-focus");
+  g_assert_cmpint (ha_wallpaper_get_bento_layout (b), ==, HA_BENTO_LAYOUT_HOME_FOCUS);
   g_assert_cmpint (ha_wallpaper_get_photo_rotate_s (b), ==, 60);
   g_assert_cmpint (ha_wallpaper_get_standby_timeout_s (b), ==, 600);
   g_assert_true (ha_wallpaper_is_app_pinned (b, "org.gnome.Console.desktop"));

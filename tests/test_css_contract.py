@@ -76,10 +76,14 @@ assert "hv-voice-accent" in dash_src
 wallpaper_h = (ROOT / "src" / "wallpaper.h").read_text(encoding="utf-8")
 assert "ha_wallpaper_get_deep_glass_surface" in wallpaper_h
 assert "ha_wallpaper_is_bedside_hours" in wallpaper_h
+assert "HA_BENTO_LAYOUT_HOME_FOCUS" in wallpaper_h
+assert "ha_wallpaper_get_bento_layout" in wallpaper_h
+overlay_h = (ROOT / "src" / "layer-overlay.h").read_text(encoding="utf-8")
+assert "HA_OVERLAY_MODE_LAYOUT_PICKER" in overlay_h
 assert "ha_cairo_paint_progressive_blur" in dash_src
 overlay_c = (ROOT / "src" / "layer-overlay.c").read_text(encoding="utf-8")
 assert "ha_cairo_paint_progressive_blur" in overlay_c
-for token in (".standby-bedside", ".hv-standby-info-pill", ".hv-state-badge", ".hv-huge-pwr-btn", ".hv-dock-label"):
+for token in (".standby-bedside", ".hv-standby-info-pill", ".hv-state-badge", ".hv-huge-pwr-btn", ".hv-dock-label", ".hv-layout-card"):
     assert token in css, f"Missing Huge Bento / StandBy CSS class {token}"
 
 # Layer-shell exclusive zone contract:

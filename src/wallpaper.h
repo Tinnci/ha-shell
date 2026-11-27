@@ -18,6 +18,13 @@ typedef enum {
   HA_STANDBY_STYLE_PHOTO_FRAME,
 } HaStandbyStyle;
 
+typedef enum {
+  HA_BENTO_LAYOUT_MODULAR = 0,
+  HA_BENTO_LAYOUT_HOME_FOCUS,
+  HA_BENTO_LAYOUT_GALLERY,
+  HA_BENTO_LAYOUT_CLASSIC,
+} HaBentoLayout;
+
 typedef struct _HaWallpaper HaWallpaper;
 
 typedef void (*HaWallpaperChangedCallback) (HaWallpaper *wp, gpointer user_data);
@@ -55,6 +62,11 @@ HaStandbyStyle ha_wallpaper_get_standby_style (const HaWallpaper *wp);
 const char *ha_wallpaper_get_standby_style_id (const HaWallpaper *wp);
 void ha_wallpaper_set_standby_style (HaWallpaper *wp, HaStandbyStyle style);
 gboolean ha_wallpaper_set_standby_style_id (HaWallpaper *wp, const char *style_id);
+
+HaBentoLayout ha_wallpaper_get_bento_layout (const HaWallpaper *wp);
+const char *ha_wallpaper_get_bento_layout_id (const HaWallpaper *wp);
+void ha_wallpaper_set_bento_layout (HaWallpaper *wp, HaBentoLayout layout);
+gboolean ha_wallpaper_set_bento_layout_id (HaWallpaper *wp, const char *layout_id);
 
 int ha_wallpaper_get_photo_rotate_s (const HaWallpaper *wp);
 void ha_wallpaper_set_photo_rotate_s (HaWallpaper *wp, int seconds);
