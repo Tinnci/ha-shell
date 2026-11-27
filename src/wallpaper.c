@@ -22,6 +22,8 @@ struct _HaWallpaper {
   int hue;
   int lightness;
   gboolean night_glass;
+  gboolean bedside_night_dim;
+  gboolean high_contrast_care;
   int photo_rotate_s;
   int standby_timeout_s;
   GPtrArray *pinned_apps;
@@ -433,6 +435,8 @@ ha_wallpaper_new (int width, int height)
   wp->hue = 218;
   wp->lightness = 42;
   wp->night_glass = FALSE;
+  wp->bedside_night_dim = TRUE;
+  wp->high_contrast_care = FALSE;
   wp->photo_rotate_s = 300;
   wp->standby_timeout_s = 300;
   wp->pinned_apps = g_ptr_array_new_with_free_func (g_free);
@@ -562,6 +566,46 @@ ha_wallpaper_set_night_glass (HaWallpaper *wp, gboolean night_glass)
   if (wp->night_glass == night_glass)
     return;
   wp->night_glass = night_glass;
+  notify_listeners (wp);
+}
+
+gboolean
+ha_wallpaper_get_bedside_night_dim (const HaWallpaper *wp)
+{
+  return wp == NULL || wp->bedside_night_dim;
+}
+
+void
+ha_wallpaper_set_bedside_night_dim (HaWallpaper *wp, gboolean enabled)
+{
+  g_return_if_fail (wp != NULL);
+  enabled = !!enabled;
+  if (wp->bedside_night_dim == enabled)
+    return;
+  wp->bedside_night_dim = enabled;
+  notify_listeners (wp);
+}
+
+gboolean
+ha_wallpaper_is_bedside_hours (int hour)
+{
+  return hour >= 22 || hour < 7;
+}
+
+gboolean
+ha_wallpaper_get_high_contrast_care (const HaWallpaper *wp)
+{
+  return wp != NULL && wp->high_contrast_care;
+}
+
+void
+ha_wallpaper_set_high_contrast_care (HaWallpaper *wp, gboolean enabled)
+{
+  g_return_if_fail (wp != NULL);
+  enabled = !!enabled;
+  if (wp->high_contrast_care == enabled)
+    return;
+  wp->high_contrast_care = enabled;
   notify_listeners (wp);
 }
 
@@ -831,6 +875,10 @@ ha_wallpaper_load_prefs_from (HaWallpaper *wp, const char *path)
     wp->lightness = CLAMP ((int) json_object_get_int_member (obj, "lightness"), 15, 85);
   if (json_object_has_member (obj, "night_glass"))
     wp->night_glass = json_object_get_boolean_member (obj, "night_glass");
+  if (json_object_has_member (obj, "bedside_night_dim"))
+    wp->bedside_night_dim = json_object_get_boolean_member (obj, "bedside_night_dim");
+  if (json_object_has_member (obj, "high_contrast_care"))
+    wp->high_contrast_care = json_object_get_boolean_member (obj, "high_contrast_care");
   if (json_object_has_member (obj, "photo_path")) {
     const char *p = json_object_get_string_member (obj, "photo_path");
     g_free (wp->photo_path);
@@ -894,6 +942,10 @@ ha_wallpaper_save_prefs_to (const HaWallpaper *wp, const char *path)
   json_builder_add_int_value (b, wp->lightness);
   json_builder_set_member_name (b, "night_glass");
   json_builder_add_boolean_value (b, wp->night_glass);
+  json_builder_set_member_name (b, "bedside_night_dim");
+  json_builder_add_boolean_value (b, wp->bedside_night_dim);
+  json_builder_set_member_name (b, "high_contrast_care");
+  json_builder_add_boolean_value (b, wp->high_contrast_care);
   json_builder_set_member_name (b, "standby_style");
   json_builder_add_string_value (b, ha_wallpaper_get_standby_style_id (wp));
   json_builder_set_member_name (b, "photo_rotate_s");

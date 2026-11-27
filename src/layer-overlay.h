@@ -52,6 +52,8 @@ void ha_layer_overlay_update_standby_info (HaLayerOverlay *overlay,
                                            const char     *weather_summary,
                                            const char     *room_summary,
                                            gboolean        ha_live);
+void ha_layer_overlay_set_standby_bedside (HaLayerOverlay *overlay, gboolean bedside);
+gboolean ha_layer_overlay_get_standby_bedside (const HaLayerOverlay *overlay);
 
 void ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
                                     HaVoiceMotionProfile  profile,

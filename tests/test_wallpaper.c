@@ -56,6 +56,8 @@ test_prefs_roundtrip (void)
 
   ha_wallpaper_set_custom_color (a, 145, 58);
   ha_wallpaper_set_night_glass (a, TRUE);
+  ha_wallpaper_set_bedside_night_dim (a, FALSE);
+  ha_wallpaper_set_high_contrast_care (a, TRUE);
   g_assert_true (ha_wallpaper_set_standby_style_id (a, "editorial"));
   ha_wallpaper_set_photo_rotate_s (a, 60);
   ha_wallpaper_set_standby_timeout_s (a, 600);
@@ -70,11 +72,21 @@ test_prefs_roundtrip (void)
   g_assert_cmpint (ha_wallpaper_get_hue (b), ==, 145);
   g_assert_cmpint (ha_wallpaper_get_lightness (b), ==, 58);
   g_assert_true (ha_wallpaper_get_night_glass (b));
+  g_assert_false (ha_wallpaper_get_bedside_night_dim (b));
+  g_assert_true (ha_wallpaper_get_high_contrast_care (b));
   g_assert_cmpstr (ha_wallpaper_get_standby_style_id (b), ==, "editorial");
   g_assert_cmpint (ha_wallpaper_get_photo_rotate_s (b), ==, 60);
   g_assert_cmpint (ha_wallpaper_get_standby_timeout_s (b), ==, 600);
   g_assert_true (ha_wallpaper_is_app_pinned (b, "org.gnome.Console.desktop"));
   g_assert_false (ha_wallpaper_is_app_pinned (b, "chromium.desktop"));
+
+  g_assert_true (ha_wallpaper_is_bedside_hours (22));
+  g_assert_true (ha_wallpaper_is_bedside_hours (23));
+  g_assert_true (ha_wallpaper_is_bedside_hours (0));
+  g_assert_true (ha_wallpaper_is_bedside_hours (6));
+  g_assert_false (ha_wallpaper_is_bedside_hours (7));
+  g_assert_false (ha_wallpaper_is_bedside_hours (12));
+  g_assert_false (ha_wallpaper_is_bedside_hours (21));
 
   g_remove (tmp_path);
 }

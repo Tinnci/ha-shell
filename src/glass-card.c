@@ -142,7 +142,7 @@ on_glass_draw (GtkDrawingArea *area,
   GlassSurfaceCtx *ctx = user_data;
   cairo_surface_t *glass, *deep_glass;
   cairo_pattern_t *wash;
-  gboolean is_active, is_unavail, is_pending, night_glass;
+  gboolean is_active, is_unavail, is_pending, night_glass, high_contrast;
   gboolean is_dock, is_media, is_voice, is_mini;
 
   if (w < 4 || h < 4)
@@ -156,6 +156,7 @@ on_glass_draw (GtkDrawingArea *area,
   is_voice = gtk_widget_has_css_class (ctx->overlay, "hv-voice-accent");
   is_mini = gtk_widget_has_css_class (ctx->overlay, "hv-mini-tile");
   night_glass = ctx->wp != NULL && ha_wallpaper_get_night_glass (ctx->wp);
+  high_contrast = ctx->wp != NULL && ha_wallpaper_get_high_contrast_care (ctx->wp);
 
   cairo_save (cr);
   ha_cairo_smooth_rounded_rect (cr, 0.5, 0.5, w - 1.0, h - 1.0, ctx->radius);
@@ -219,13 +220,15 @@ on_glass_draw (GtkDrawingArea *area,
     cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.06, 0.07, 0.10, 0.64);
     cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.04, 0.05, 0.08, 0.70);
   } else if (is_media) {
-    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.88, 0.28, 0.52, night_glass ? 0.54 : 0.66);
-    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.62, 0.14, 0.36, night_glass ? 0.44 : 0.54);
-    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.30, 0.07, 0.19, night_glass ? 0.66 : 0.74);
+    double hc = high_contrast ? 0.10 : 0.0;
+    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.88, 0.28, 0.52, MIN (0.94, (night_glass ? 0.54 : 0.66) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.62, 0.14, 0.36, MIN (0.94, (night_glass ? 0.44 : 0.54) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.30, 0.07, 0.19, MIN (0.94, (night_glass ? 0.66 : 0.74) + hc));
   } else if (is_voice) {
-    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.48, 0.42, 0.94, night_glass ? 0.50 : 0.60);
-    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.30, 0.24, 0.74, night_glass ? 0.40 : 0.48);
-    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.15, 0.12, 0.44, night_glass ? 0.62 : 0.70);
+    double hc = high_contrast ? 0.10 : 0.0;
+    cairo_pattern_add_color_stop_rgba (wash, 0.0, 0.48, 0.42, 0.94, MIN (0.94, (night_glass ? 0.50 : 0.60) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 0.5, 0.30, 0.24, 0.74, MIN (0.94, (night_glass ? 0.40 : 0.48) + hc));
+    cairo_pattern_add_color_stop_rgba (wash, 1.0, 0.15, 0.12, 0.44, MIN (0.94, (night_glass ? 0.62 : 0.70) + hc));
   } else if (is_dock) {
     double dr0, dg0, db0, dr1, dg1, db1, dr2, dg2, db2;
     if (night_glass) {
@@ -258,12 +261,20 @@ on_glass_draw (GtkDrawingArea *area,
     }
   } else {
     double sr0, sg0, sb0, sr1, sg1, sb1, sr2, sg2, sb2;
+    double hc = high_contrast ? 0.16 : 0.0;
     if (night_glass) {
       ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.12, &sr0, &sg0, &sb0);
       ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.09, &sr1, &sg1, &sb1);
       ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.07, &sr2, &sg2, &sb2);
-      cairo_pattern_add_color_stop_rgba (wash, 0.0, sr0, sg0, sb0, 0.58);
-      cairo_pattern_add_color_stop_rgba (wash, 0.5, sr1, sg1, sb1, 0.44);
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, sr0, sg0, sb0, MIN (0.90, 0.58 + hc));
+      cairo_pattern_add_color_stop_rgba (wash, 0.5, sr1, sg1, sb1, MIN (0.90, 0.44 + hc));
+      cairo_pattern_add_color_stop_rgba (wash, 1.0, sr2, sg2, sb2, MIN (0.92, 0.60 + hc));
+    } else if (high_contrast) {
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.18, 0.22, &sr0, &sg0, &sb0);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.20, 0.14, &sr1, &sg1, &sb1);
+      ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.22, 0.08, &sr2, &sg2, &sb2);
+      cairo_pattern_add_color_stop_rgba (wash, 0.0, sr0, sg0, sb0, 0.46);
+      cairo_pattern_add_color_stop_rgba (wash, 0.45, sr1, sg1, sb1, 0.42);
       cairo_pattern_add_color_stop_rgba (wash, 1.0, sr2, sg2, sb2, 0.60);
     } else {
       ha_wallpaper_get_tonal_rgb (ctx->wp, 0.0, 0.14, 0.90, &sr0, &sg0, &sb0);
@@ -313,7 +324,7 @@ on_glass_draw (GtkDrawingArea *area,
       cairo_pattern_add_color_stop_rgba (rim, 0.48, 0.92, 0.95, 1.0, 0.24);
       cairo_pattern_add_color_stop_rgba (rim, 1.0, rr, rg, rb, 0.48);
     } else {
-      cairo_pattern_add_color_stop_rgba (rim, 0.0, 0.98, 0.99, 1.0, 0.64 * s);
+      cairo_pattern_add_color_stop_rgba (rim, 0.0, 0.98, 0.99, 1.0, (high_contrast ? 0.78 : 0.64) * s);
       cairo_pattern_add_color_stop_rgba (rim, 0.48, 0.90, 0.94, 1.0, 0.16 * s);
       cairo_pattern_add_color_stop_rgba (rim, 1.0, rr, rg, rb, 0.42 * s);
     }

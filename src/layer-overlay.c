@@ -39,14 +39,18 @@ struct _HaLayerOverlay {
   gpointer refresh_user_data;
 
   /* Standby Clock Face */
+  GtkWidget *standby_root;
   GtkWidget *standby_bg;
   GtkWidget *standby_layout;
+  GtkLabel *standby_bedside_badge;
   GtkLabel *standby_clock;
   GtkLabel *standby_date;
+  GtkWidget *standby_info_pill;
   GtkLabel *standby_weather;
   GtkLabel *standby_room;
   GtkWidget *standby_dot;
   GtkLabel *standby_hint;
+  gboolean standby_bedside;
 
   HaSettingsView *settings_view;
   HaDbusCompat *dbus_compat;
@@ -124,6 +128,11 @@ on_standby_bg_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer us
       cairo_paint (cr);
       cairo_restore (cr);
     }
+    if (overlay->standby_bedside) {
+      cairo_set_source_rgba (cr, 0.01, 0.008, 0.008, 0.94);
+      cairo_paint (cr);
+      return;
+    }
     if (style == HA_STANDBY_STYLE_PHOTO_FRAME) {
       cairo_pattern_t *scrim;
       ha_cairo_paint_progressive_blur (cr, overlay->wallpaper, 0.0, 0.0, (double) w, (double) h,
@@ -152,6 +161,18 @@ apply_standby_style_classes (HaLayerOverlay *overlay)
   gtk_widget_remove_css_class (overlay->standby_layout, "standby-minimal");
   gtk_widget_remove_css_class (overlay->standby_layout, "standby-editorial");
   gtk_widget_remove_css_class (overlay->standby_layout, "standby-photo-frame");
+
+  if (overlay->standby_bedside) {
+    gtk_widget_add_css_class (overlay->standby_layout, "standby-bedside");
+    if (overlay->standby_root != NULL)
+      gtk_widget_add_css_class (overlay->standby_root, "standby-bedside");
+  } else {
+    gtk_widget_remove_css_class (overlay->standby_layout, "standby-bedside");
+    if (overlay->standby_root != NULL)
+      gtk_widget_remove_css_class (overlay->standby_root, "standby-bedside");
+  }
+  if (overlay->standby_bedside_badge != NULL)
+    gtk_widget_set_visible (GTK_WIDGET (overlay->standby_bedside_badge), overlay->standby_bedside);
 
   if (st == HA_STANDBY_STYLE_EDITORIAL) {
     gtk_widget_add_css_class (overlay->standby_layout, "standby-editorial");
@@ -516,7 +537,10 @@ static void
 on_cc_standby_clicked (GtkButton *btn, HaLayerOverlay *overlay)
 {
   (void) btn;
-  ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_STANDBY);
+  if (overlay->dbus_compat != NULL)
+    ha_dbus_compat_set_screensaver_active (overlay->dbus_compat, TRUE);
+  else
+    ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_STANDBY);
 }
 
 static void
@@ -759,34 +783,43 @@ build_standby_mode (HaLayerOverlay *overlay)
 {
   gboolean zh = ha_i18n_language_is_zh ();
   GtkWidget *root = gtk_overlay_new ();
-  GtkWidget *info_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkWidget *info_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
+  GtkWidget *sep_lbl = gtk_label_new ("·");
   GtkGesture *tap = gtk_gesture_click_new ();
 
+  overlay->standby_root = root;
   overlay->standby_bg = gtk_drawing_area_new ();
   gtk_widget_set_hexpand (overlay->standby_bg, TRUE);
   gtk_widget_set_vexpand (overlay->standby_bg, TRUE);
   gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (overlay->standby_bg), on_standby_bg_draw, overlay, NULL);
 
-  overlay->standby_layout = gtk_box_new (GTK_ORIENTATION_VERTICAL, 10);
+  overlay->standby_layout = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+  overlay->standby_bedside_badge = GTK_LABEL (gtk_label_new (zh ? "夜间床头护眼" : "Bedside Night Mode"));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->standby_bedside_badge), "hv-standby-bedside-badge");
+  gtk_widget_set_visible (GTK_WIDGET (overlay->standby_bedside_badge), FALSE);
+
   overlay->standby_clock = GTK_LABEL (gtk_label_new ("--:--"));
   gtk_widget_add_css_class (GTK_WIDGET (overlay->standby_clock), "hv-standby-clock");
   overlay->standby_date = GTK_LABEL (gtk_label_new (""));
   gtk_widget_add_css_class (GTK_WIDGET (overlay->standby_date), "hv-standby-date");
 
-  gtk_widget_add_css_class (info_pill, "ha-status-pill");
+  overlay->standby_info_pill = info_pill;
+  gtk_widget_add_css_class (info_pill, "hv-standby-info-pill");
   overlay->standby_dot = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  gtk_widget_set_size_request (overlay->standby_dot, 8, 8);
+  gtk_widget_set_size_request (overlay->standby_dot, 10, 10);
   gtk_widget_set_valign (overlay->standby_dot, GTK_ALIGN_CENTER);
   gtk_widget_add_css_class (overlay->standby_dot, "ha-status-dot");
   overlay->standby_weather = GTK_LABEL (gtk_label_new (""));
   overlay->standby_room = GTK_LABEL (gtk_label_new (""));
   gtk_box_append (GTK_BOX (info_pill), overlay->standby_dot);
   gtk_box_append (GTK_BOX (info_pill), GTK_WIDGET (overlay->standby_weather));
+  gtk_box_append (GTK_BOX (info_pill), sep_lbl);
   gtk_box_append (GTK_BOX (info_pill), GTK_WIDGET (overlay->standby_room));
 
   overlay->standby_hint = GTK_LABEL (gtk_label_new (zh ? "轻触屏幕唤醒桌面" : "Tap anywhere to wake"));
   gtk_widget_add_css_class (GTK_WIDGET (overlay->standby_hint), "bento-card-caption");
 
+  gtk_box_append (GTK_BOX (overlay->standby_layout), GTK_WIDGET (overlay->standby_bedside_badge));
   gtk_box_append (GTK_BOX (overlay->standby_layout), GTK_WIDGET (overlay->standby_clock));
   gtk_box_append (GTK_BOX (overlay->standby_layout), GTK_WIDGET (overlay->standby_date));
   gtk_box_append (GTK_BOX (overlay->standby_layout), info_pill);
@@ -809,7 +842,11 @@ on_settings_close (gpointer user_data)
 static void
 on_settings_standby (gpointer user_data)
 {
-  ha_layer_overlay_show_mode (user_data, HA_OVERLAY_MODE_STANDBY);
+  HaLayerOverlay *overlay = user_data;
+  if (overlay->dbus_compat != NULL)
+    ha_dbus_compat_set_screensaver_active (overlay->dbus_compat, TRUE);
+  else
+    ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_STANDBY);
 }
 
 static void
@@ -1263,6 +1300,26 @@ ha_layer_overlay_update_standby_info (HaLayerOverlay *overlay,
     else
       gtk_widget_remove_css_class (overlay->standby_dot, "connected");
   }
+}
+
+void
+ha_layer_overlay_set_standby_bedside (HaLayerOverlay *overlay, gboolean bedside)
+{
+  g_return_if_fail (overlay != NULL);
+  bedside = !!bedside;
+  if (overlay->standby_bedside == bedside)
+    return;
+  overlay->standby_bedside = bedside;
+  if (overlay->standby_layout != NULL)
+    apply_standby_style_classes (overlay);
+  if (GTK_IS_WIDGET (overlay->standby_bg))
+    gtk_widget_queue_draw (overlay->standby_bg);
+}
+
+gboolean
+ha_layer_overlay_get_standby_bedside (const HaLayerOverlay *overlay)
+{
+  return overlay != NULL && overlay->standby_bedside;
 }
 
 void

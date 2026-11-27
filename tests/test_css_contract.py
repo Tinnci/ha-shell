@@ -75,9 +75,12 @@ assert "hv-dock-glass" in dash_src
 assert "hv-voice-accent" in dash_src
 wallpaper_h = (ROOT / "src" / "wallpaper.h").read_text(encoding="utf-8")
 assert "ha_wallpaper_get_deep_glass_surface" in wallpaper_h
+assert "ha_wallpaper_is_bedside_hours" in wallpaper_h
 assert "ha_cairo_paint_progressive_blur" in dash_src
 overlay_c = (ROOT / "src" / "layer-overlay.c").read_text(encoding="utf-8")
 assert "ha_cairo_paint_progressive_blur" in overlay_c
+for token in (".standby-bedside", ".hv-standby-info-pill", ".hv-state-badge", ".hv-huge-pwr-btn", ".hv-dock-label"):
+    assert token in css, f"Missing Huge Bento / StandBy CSS class {token}"
 
 # Layer-shell exclusive zone contract:
 # - topbar reserves its height so normal Wayland apps never sit under the status bar

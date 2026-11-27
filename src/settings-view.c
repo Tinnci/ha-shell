@@ -18,6 +18,8 @@ struct _HaSettingsView {
   GtkScale *bright_scale;
   GtkLabel *bright_val;
   AdwSwitchRow *night_glass_row;
+  AdwSwitchRow *bedside_dim_row;
+  AdwSwitchRow *high_contrast_row;
   GtkDropDown *standby_dropdown;
   GtkDropDown *standby_timeout_dropdown;
   GtkDropDown *photo_rotate_dropdown;
@@ -50,7 +52,7 @@ static const char *PAGE_NAMES[] = {
   "about",
 };
 
-static const int STANDBY_TIMEOUT_VALUES[] = { 0, 120, 300, 600 };
+static const int STANDBY_TIMEOUT_VALUES[] = { 0, 60, 120, 300, 600 };
 static const int PHOTO_ROTATE_VALUES[] = { 0, 60, 300, 900 };
 
 static guint
@@ -138,6 +140,26 @@ on_night_glass_toggled (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
   if (s->syncing || s->wallpaper == NULL)
     return;
   ha_wallpaper_set_night_glass (s->wallpaper, adw_switch_row_get_active (ADW_SWITCH_ROW (obj)));
+  ha_wallpaper_save_prefs (s->wallpaper);
+}
+
+static void
+on_bedside_dim_toggled (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
+{
+  (void) pspec;
+  if (s->syncing || s->wallpaper == NULL)
+    return;
+  ha_wallpaper_set_bedside_night_dim (s->wallpaper, adw_switch_row_get_active (ADW_SWITCH_ROW (obj)));
+  ha_wallpaper_save_prefs (s->wallpaper);
+}
+
+static void
+on_high_contrast_toggled (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
+{
+  (void) pspec;
+  if (s->syncing || s->wallpaper == NULL)
+    return;
+  ha_wallpaper_set_high_contrast_care (s->wallpaper, adw_switch_row_get_active (ADW_SWITCH_ROW (obj)));
   ha_wallpaper_save_prefs (s->wallpaper);
 }
 
@@ -513,6 +535,18 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     g_signal_connect (s->night_glass_row, "notify::active", G_CALLBACK (on_night_glass_toggled), s);
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), GTK_WIDGET (s->night_glass_row));
 
+    s->bedside_dim_row = ADW_SWITCH_ROW (adw_switch_row_new ());
+    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (s->bedside_dim_row), zh ? "夜间床头自动护眼 (22:00–07:00)" : "Bedside Night Dimming (22:00–07:00)");
+    adw_action_row_set_subtitle (ADW_ACTION_ROW (s->bedside_dim_row), zh ? "待机时自动降低背光并切换暖红护眼表盘" : "Auto-dim backlight & warm amber-red StandBy at night");
+    g_signal_connect (s->bedside_dim_row, "notify::active", G_CALLBACK (on_bedside_dim_toggled), s);
+    adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), GTK_WIDGET (s->bedside_dim_row));
+
+    s->high_contrast_row = ADW_SWITCH_ROW (adw_switch_row_new ());
+    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (s->high_contrast_row), zh ? "关怀高对比模式" : "High-Contrast Care Mode");
+    adw_action_row_set_subtitle (ADW_ACTION_ROW (s->high_contrast_row), zh ? "增强大字 Bento 卡片底色对比度，更易阅读" : "Higher opacity frosted cards for easier reading");
+    g_signal_connect (s->high_contrast_row, "notify::active", G_CALLBACK (on_high_contrast_toggled), s);
+    adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), GTK_WIDGET (s->high_contrast_row));
+
     const char *styles[] = { zh ? "极简时钟" : "Minimal", zh ? "大字排版" : "Editorial", zh ? "照片画框" : "Photo Frame", NULL };
     GtkWidget *r_style = adw_action_row_new ();
     s->standby_dropdown = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (styles));
@@ -522,7 +556,7 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_action_row_add_suffix (ADW_ACTION_ROW (r_style), GTK_WIDGET (s->standby_dropdown));
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), r_style);
 
-    const char *timeouts[] = { zh ? "永不" : "Off", zh ? "2 分钟" : "2 min", zh ? "5 分钟" : "5 min", zh ? "10 分钟" : "10 min", NULL };
+    const char *timeouts[] = { zh ? "永不" : "Off", zh ? "1 分钟" : "1 min", zh ? "2 分钟" : "2 min", zh ? "5 分钟" : "5 min", zh ? "10 分钟" : "10 min", NULL };
     GtkWidget *r_timeout = adw_action_row_new ();
     s->standby_timeout_dropdown = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (timeouts));
     gtk_widget_set_valign (GTK_WIDGET (s->standby_timeout_dropdown), GTK_ALIGN_CENTER);
@@ -682,12 +716,14 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
   if (s->wallpaper != NULL) {
     s->syncing = TRUE;
     adw_switch_row_set_active (s->night_glass_row, ha_wallpaper_get_night_glass (s->wallpaper));
+    adw_switch_row_set_active (s->bedside_dim_row, ha_wallpaper_get_bedside_night_dim (s->wallpaper));
+    adw_switch_row_set_active (s->high_contrast_row, ha_wallpaper_get_high_contrast_care (s->wallpaper));
     gtk_drop_down_set_selected (s->standby_dropdown, (guint) ha_wallpaper_get_standby_style (s->wallpaper));
     gtk_drop_down_set_selected (s->standby_timeout_dropdown,
                                 find_int_option (STANDBY_TIMEOUT_VALUES,
                                                  G_N_ELEMENTS (STANDBY_TIMEOUT_VALUES),
                                                  ha_wallpaper_get_standby_timeout_s (s->wallpaper),
-                                                 2));
+                                                 3));
     gtk_drop_down_set_selected (s->photo_rotate_dropdown,
                                 find_int_option (PHOTO_ROTATE_VALUES,
                                                  G_N_ELEMENTS (PHOTO_ROTATE_VALUES),

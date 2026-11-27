@@ -38,6 +38,8 @@ struct _HaShellApp {
   guint wp_listener_id;
   int rotate_interval_s;
   gint64 last_activity_us;
+  int pre_bedside_brightness;
+  gboolean bedside_dimmed;
   gboolean windowed;
   gboolean ha_live;
   char *weather_summary;
@@ -281,6 +283,38 @@ on_overlay_refresh_dashboard (gpointer user_data)
 }
 
 static gboolean
+is_bedside_night_now (HaShellApp *shell)
+{
+  g_autoptr (GDateTime) now = NULL;
+  if (shell->wallpaper == NULL || !ha_wallpaper_get_bedside_night_dim (shell->wallpaper))
+    return FALSE;
+  now = g_date_time_new_now_local ();
+  if (now == NULL)
+    return FALSE;
+  return ha_wallpaper_is_bedside_hours (g_date_time_get_hour (now));
+}
+
+static void
+sync_bedside_dimming (HaShellApp *shell, gboolean standby_active)
+{
+  gboolean want_bedside = standby_active && is_bedside_night_now (shell);
+
+  if (shell->overlay != NULL)
+    ha_layer_overlay_set_standby_bedside (shell->overlay, want_bedside);
+
+  if (want_bedside && !shell->bedside_dimmed && shell->dbus_compat != NULL) {
+    int cur = ha_dbus_compat_get_brightness (shell->dbus_compat);
+    shell->pre_bedside_brightness = cur;
+    if (cur > 12)
+      ha_dbus_compat_set_brightness (shell->dbus_compat, 8);
+    shell->bedside_dimmed = TRUE;
+  } else if (!want_bedside && shell->bedside_dimmed && shell->dbus_compat != NULL) {
+    ha_dbus_compat_set_brightness (shell->dbus_compat, MAX (15, shell->pre_bedside_brightness));
+    shell->bedside_dimmed = FALSE;
+  }
+}
+
+static gboolean
 update_clock_tick (gpointer user_data)
 {
   HaShellApp *shell = user_data;
@@ -292,8 +326,11 @@ update_clock_tick (gpointer user_data)
     ha_lockscreen_clock_format (now, &time_text, &date_text);
     if (shell->topbar != NULL)
       ha_layer_topbar_update_clock (shell->topbar, time_text, date_text);
-    if (shell->overlay != NULL)
+    if (shell->overlay != NULL) {
       ha_layer_overlay_update_clock (shell->overlay, time_text, date_text);
+      if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_STANDBY)
+        sync_bedside_dimming (shell, TRUE);
+    }
   }
   return G_SOURCE_CONTINUE;
 }
@@ -302,6 +339,7 @@ static void
 on_open_controls (gpointer user_data)
 {
   HaShellApp *shell = user_data;
+  note_user_activity (shell);
   if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_CONTROLS)
     ha_layer_overlay_hide (shell->overlay);
   else
@@ -312,6 +350,7 @@ static void
 on_open_apps (gpointer user_data)
 {
   HaShellApp *shell = user_data;
+  note_user_activity (shell);
   if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_APPS)
     ha_layer_overlay_hide (shell->overlay);
   else
@@ -322,6 +361,7 @@ static void
 on_open_voice (gpointer user_data)
 {
   HaShellApp *shell = user_data;
+  note_user_activity (shell);
   if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_VOICE)
     ha_layer_overlay_hide (shell->overlay);
   else
@@ -332,6 +372,7 @@ static void
 on_open_settings (gpointer user_data)
 {
   HaShellApp *shell = user_data;
+  note_user_activity (shell);
   if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_SETTINGS)
     ha_layer_overlay_hide (shell->overlay);
   else
@@ -342,6 +383,7 @@ static void
 on_open_wallpaper (gpointer user_data)
 {
   HaShellApp *shell = user_data;
+  note_user_activity (shell);
   ha_layer_overlay_show_settings_page (shell->overlay, "wallpaper");
 }
 
@@ -349,6 +391,7 @@ static void
 on_open_standby (gpointer user_data)
 {
   HaShellApp *shell = user_data;
+  note_user_activity (shell);
   ha_dbus_compat_set_screensaver_active (shell->dbus_compat, TRUE);
 }
 
@@ -358,6 +401,7 @@ on_screensaver_changed (gboolean active, gpointer user_data)
   HaShellApp *shell = user_data;
   if (shell->overlay == NULL)
     return;
+  sync_bedside_dimming (shell, active);
   if (active) {
     ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_STANDBY);
   } else {
