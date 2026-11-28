@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define HA_SPRING_VEIL_WAKE    ((HaSpringParams) { .response = 0.36, .damping_ratio = 0.96 })
+#define HA_SPRING_VEIL_WAKE    ((HaSpringParams) { .response = 0.29, .damping_ratio = 0.96 })
 #define HA_SPRING_VEIL_SLEEP   ((HaSpringParams) { .response = 0.54, .damping_ratio = 1.00 })
 #define HA_SPRING_VEIL_REDUCED ((HaSpringParams) { .response = 0.16, .damping_ratio = 1.00 })
 #define HA_SPRING_PRESENCE_LIFT ((HaSpringParams) { .response = 0.52, .damping_ratio = 0.96 })

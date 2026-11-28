@@ -203,18 +203,37 @@ struct _HaStandbyVeil {
   HaVeilPerfRing perf;
   GdkTexture *bg_cache;
   GdkTexture *content_cache;
+  GdkTexture *halo_cache;
   graphene_rect_t content_bounds;
   guint64 cache_gen;
   int cache_w;
   int cache_h;
   HaStandbyStyle cache_style;
   gboolean cache_bedside;
+  gboolean halo_cache_bedside;
 };
 
 G_DEFINE_TYPE (HaStandbyVeil, ha_standby_veil, GTK_TYPE_WIDGET)
 
 static void standby_veil_stop (HaStandbyVeil *self, gboolean flush_perf);
 static void standby_veil_kick (HaStandbyVeil *self);
+
+static GdkTexture *
+cairo_surface_to_texture (cairo_surface_t *dst)
+{
+  int w = cairo_image_surface_get_width (dst);
+  int h = cairo_image_surface_get_height (dst);
+  int stride = cairo_image_surface_get_stride (dst);
+  const unsigned char *data = cairo_image_surface_get_data (dst);
+  g_autoptr (GBytes) bytes = g_bytes_new (data, (gsize) stride * (gsize) h);
+  GdkTexture *tex = gdk_memory_texture_new (w,
+                                            h,
+                                            GDK_MEMORY_B8G8R8A8_PREMULTIPLIED,
+                                            bytes,
+                                            (gsize) stride);
+  cairo_surface_destroy (dst);
+  return tex;
+}
 
 static GdkTexture *
 bake_standby_bg_texture (HaWallpaper    *wp,
@@ -304,18 +323,40 @@ bake_standby_bg_texture (HaWallpaper    *wp,
 
   cairo_destroy (cr);
   cairo_surface_flush (dst);
-  {
-    int stride = cairo_image_surface_get_stride (dst);
-    const unsigned char *data = cairo_image_surface_get_data (dst);
-    g_autoptr (GBytes) bytes = g_bytes_new (data, (gsize) stride * (gsize) bh);
-    GdkTexture *tex = gdk_memory_texture_new (bw,
-                                              bh,
-                                              GDK_MEMORY_B8G8R8A8_PREMULTIPLIED,
-                                              bytes,
-                                              (gsize) stride);
-    cairo_surface_destroy (dst);
-    return tex;
-  }
+  return cairo_surface_to_texture (dst);
+}
+
+static GdkTexture *
+bake_standby_halo_texture (gboolean bedside)
+{
+  const int w = 160;
+  const int h = 100;
+  cairo_surface_t *dst = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, w, h);
+  cairo_t *cr = cairo_create (dst);
+  cairo_pattern_t *pat;
+  cairo_matrix_t m;
+
+  cairo_set_operator (cr, CAIRO_OPERATOR_CLEAR);
+  cairo_paint (cr);
+  cairo_set_operator (cr, CAIRO_OPERATOR_OVER);
+
+  pat = cairo_pattern_create_radial (0.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+  if (bedside)
+    cairo_pattern_add_color_stop_rgba (pat, 0.0, 0.85, 0.36, 0.26, 0.65);
+  else
+    cairo_pattern_add_color_stop_rgba (pat, 0.0, 0.42, 0.86, 0.66, 1.0);
+  cairo_pattern_add_color_stop_rgba (pat, 1.0, 0.0, 0.0, 0.0, 0.0);
+
+  cairo_matrix_init_scale (&m, 1.0 / 54.4, 1.0 / 38.4);
+  cairo_matrix_translate (&m, -80.0, -14.0);
+  cairo_pattern_set_matrix (pat, &m);
+  cairo_set_source (cr, pat);
+  cairo_paint (cr);
+  cairo_pattern_destroy (pat);
+
+  cairo_destroy (cr);
+  cairo_surface_flush (dst);
+  return cairo_surface_to_texture (dst);
 }
 
 static void
@@ -399,6 +440,7 @@ ha_standby_veil_dispose (GObject *obj)
   standby_veil_stop (self, FALSE);
   g_clear_object (&self->bg_cache);
   g_clear_object (&self->content_cache);
+  g_clear_object (&self->halo_cache);
   g_clear_pointer (&self->child, gtk_widget_unparent);
   G_OBJECT_CLASS (ha_standby_veil_parent_class)->dispose (obj);
 }
@@ -742,23 +784,16 @@ ha_standby_veil_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 
   /* Kept outside bg push_opacity so bg_cache never allocates an offscreen FBO */
   if (f.halo_alpha > 0.002) {
-    double hr = MAX (w, h) * 0.34;
-    double vr = MAX (w, h) * 0.24;
-    GskColorStop stops[2] = {
-      { 0.0f, overlay->standby_bedside
-                ? (GdkRGBA) { 0.85f, 0.36f, 0.26f, (float) (f.halo_alpha * 0.65) }
-                : (GdkRGBA) { 0.42f, 0.86f, 0.66f, (float) f.halo_alpha } },
-      { 1.0f, { 0.0f, 0.0f, 0.0f, 0.0f } },
-    };
-    gtk_snapshot_append_radial_gradient (snapshot,
-                                         &full,
-                                         &GRAPHENE_POINT_INIT ((float) (w * 0.5), (float) (h * 0.14)),
-                                         (float) hr,
-                                         (float) vr,
-                                         0.0f,
-                                         1.0f,
-                                         stops,
-                                         2);
+    if (self->halo_cache == NULL || self->halo_cache_bedside != overlay->standby_bedside) {
+      g_clear_object (&self->halo_cache);
+      self->halo_cache = bake_standby_halo_texture (overlay->standby_bedside);
+      self->halo_cache_bedside = overlay->standby_bedside;
+    }
+    if (self->halo_cache != NULL) {
+      gtk_snapshot_push_opacity (snapshot, (float) f.halo_alpha);
+      gtk_snapshot_append_texture (snapshot, self->halo_cache, &full);
+      gtk_snapshot_pop (snapshot);
+    }
   }
 
   if (self->child != NULL && f.content_opacity > 0.002) {
