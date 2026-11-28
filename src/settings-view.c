@@ -21,6 +21,7 @@ struct _HaSettingsView {
   AdwSwitchRow *night_glass_row;
   AdwSwitchRow *bedside_dim_row;
   AdwSwitchRow *high_contrast_row;
+  AdwSwitchRow *reduced_motion_row;
   GtkDropDown *bento_layout_dropdown;
   GtkDropDown *standby_dropdown;
   GtkDropDown *standby_timeout_dropdown;
@@ -185,6 +186,16 @@ on_high_contrast_toggled (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
   if (s->syncing || s->wallpaper == NULL)
     return;
   ha_wallpaper_set_high_contrast_care (s->wallpaper, adw_switch_row_get_active (ADW_SWITCH_ROW (obj)));
+  ha_wallpaper_save_prefs (s->wallpaper);
+}
+
+static void
+on_reduced_motion_toggled (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
+{
+  (void) pspec;
+  if (s->syncing || s->wallpaper == NULL)
+    return;
+  ha_wallpaper_set_reduced_motion (s->wallpaper, adw_switch_row_get_active (ADW_SWITCH_ROW (obj)));
   ha_wallpaper_save_prefs (s->wallpaper);
 }
 
@@ -560,7 +571,7 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
 
     GtkWidget *r_bright = adw_action_row_new ();
     GtkWidget *b_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-    s->bright_scale = GTK_SCALE (gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 5, 100, 1));
+    s->bright_scale = GTK_SCALE (gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 1, 100, 1));
     gtk_widget_set_size_request (GTK_WIDGET (s->bright_scale), 200, -1);
     gtk_widget_add_css_class (GTK_WIDGET (s->bright_scale), "hv-cc-slider");
     s->bright_val = GTK_LABEL (gtk_label_new ("75%"));
@@ -590,6 +601,12 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_action_row_set_subtitle (ADW_ACTION_ROW (s->high_contrast_row), zh ? "增强大字 Bento 卡片底色对比度，更易阅读" : "Higher opacity frosted cards for easier reading");
     g_signal_connect (s->high_contrast_row, "notify::active", G_CALLBACK (on_high_contrast_toggled), s);
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), GTK_WIDGET (s->high_contrast_row));
+
+    s->reduced_motion_row = ADW_SWITCH_ROW (adw_switch_row_new ());
+    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (s->reduced_motion_row), zh ? "减少动态效果" : "Reduced Motion");
+    adw_action_row_set_subtitle (ADW_ACTION_ROW (s->reduced_motion_row), zh ? "接近唤醒与待机切换改用简洁柔和淡入淡出" : "Use minimal opacity cross-fades for presence transitions");
+    g_signal_connect (s->reduced_motion_row, "notify::active", G_CALLBACK (on_reduced_motion_toggled), s);
+    adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), GTK_WIDGET (s->reduced_motion_row));
 
     const char *bento_styles[] = {
       zh ? "居家模块 (默认)" : "Home Modular",
@@ -794,6 +811,7 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_switch_row_set_active (s->night_glass_row, ha_wallpaper_get_night_glass (s->wallpaper));
     adw_switch_row_set_active (s->bedside_dim_row, ha_wallpaper_get_bedside_night_dim (s->wallpaper));
     adw_switch_row_set_active (s->high_contrast_row, ha_wallpaper_get_high_contrast_care (s->wallpaper));
+    adw_switch_row_set_active (s->reduced_motion_row, ha_wallpaper_get_reduced_motion (s->wallpaper));
     gtk_drop_down_set_selected (s->bento_layout_dropdown, (guint) ha_wallpaper_get_bento_layout (s->wallpaper));
     gtk_drop_down_set_selected (s->standby_dropdown, (guint) ha_wallpaper_get_standby_style (s->wallpaper));
     gtk_drop_down_set_selected (s->standby_timeout_dropdown,

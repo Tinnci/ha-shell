@@ -4,6 +4,7 @@
 #include "ha-agent-client.h"
 #include "ha-i18n.h"
 #include "ha-lockscreen-clock.h"
+#include "ha-presence-motion.h"
 #include "ha-status-model.h"
 #include "ha-status-source.h"
 #include "ha-voice-activity.h"
@@ -29,6 +30,7 @@ struct _HaShellApp {
   HaWallpaper *wallpaper;
   HaDbusCompat *dbus_compat;
   HaStatusSource *status_source;
+  HaPresenceSource *presence_source;
   HaLayerTopbar *topbar;
   HaLayerDashboard *dashboard;
   HaLayerOverlay *overlay;
@@ -40,11 +42,14 @@ struct _HaShellApp {
   guint sys_source_id;
   guint rotate_source_id;
   guint idle_check_id;
+  guint dusk_check_id;
   guint wp_listener_id;
   guint usr1_source_id;
   guint usr2_source_id;
   int rotate_interval_s;
   gint64 last_activity_us;
+  gint64 empty_since_us;
+  HaPresenceZone last_presence_zone;
   int pre_bedside_brightness;
   gboolean bedside_dimmed;
   gboolean windowed;
@@ -97,10 +102,68 @@ load_theme_and_icons (void)
 }
 
 static void
+clear_dusk_cue (HaShellApp *shell)
+{
+  g_clear_handle_id (&shell->dusk_check_id, g_source_remove);
+  if (shell->topbar != NULL)
+    ha_layer_topbar_set_dusk_cue (shell->topbar, FALSE);
+}
+
+static gboolean
+on_dusk_check_tick (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  gint64 now_us = g_get_monotonic_time ();
+
+  if (shell->last_presence_zone != HA_PRESENCE_ZONE_EMPTY ||
+      (shell->dbus_compat != NULL && ha_dbus_compat_get_screensaver_active (shell->dbus_compat))) {
+    clear_dusk_cue (shell);
+    return G_SOURCE_REMOVE;
+  }
+
+  if (shell->empty_since_us > 0 &&
+      (now_us - shell->empty_since_us) >= 15LL * G_USEC_PER_SEC &&
+      (now_us - shell->last_activity_us) >= 15LL * G_USEC_PER_SEC) {
+    if (shell->topbar != NULL)
+      ha_layer_topbar_set_dusk_cue (shell->topbar, TRUE);
+    shell->dusk_check_id = 0;
+    return G_SOURCE_REMOVE;
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static void
+on_presence_changed (const HaPresenceSnapshot *snap, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  gboolean awake;
+
+  if (snap == NULL || !snap->valid)
+    return;
+
+  shell->last_presence_zone = snap->zone;
+  if (shell->overlay != NULL)
+    ha_layer_overlay_set_presence_zone (shell->overlay, snap->zone);
+
+  awake = shell->dbus_compat == NULL || !ha_dbus_compat_get_screensaver_active (shell->dbus_compat);
+  if (snap->zone == HA_PRESENCE_ZONE_EMPTY && awake) {
+    if (shell->empty_since_us == 0)
+      shell->empty_since_us = g_get_monotonic_time ();
+    if (shell->dusk_check_id == 0)
+      shell->dusk_check_id = g_timeout_add_seconds (1, on_dusk_check_tick, shell);
+  } else {
+    shell->empty_since_us = 0;
+    clear_dusk_cue (shell);
+  }
+}
+
+static void
 note_user_activity (gpointer user_data)
 {
   HaShellApp *shell = user_data;
   shell->last_activity_us = g_get_monotonic_time ();
+  shell->empty_since_us = 0;
+  clear_dusk_cue (shell);
   if (shell->perf != NULL)
     ha_perf_monitor_mark_interaction (shell->perf);
 }
@@ -200,9 +263,10 @@ static void
 on_wallpaper_prefs_changed (HaWallpaper *wp, gpointer user_data)
 {
   HaShellApp *shell = user_data;
-  (void) wp;
   sync_photo_rotate_timer (shell);
   sync_surface_tone (shell);
+  if (shell->overlay != NULL && wp != NULL)
+    ha_layer_overlay_set_reduced_motion (shell->overlay, ha_wallpaper_get_reduced_motion (wp));
 }
 
 static gboolean
@@ -359,6 +423,7 @@ static void
 sync_bedside_dimming (HaShellApp *shell, gboolean standby_active)
 {
   gboolean want_bedside = standby_active && is_bedside_night_now (shell);
+  gboolean reduced = shell->wallpaper != NULL && ha_wallpaper_get_reduced_motion (shell->wallpaper);
 
   if (shell->overlay != NULL)
     ha_layer_overlay_set_standby_bedside (shell->overlay, want_bedside);
@@ -366,11 +431,13 @@ sync_bedside_dimming (HaShellApp *shell, gboolean standby_active)
   if (want_bedside && !shell->bedside_dimmed && shell->dbus_compat != NULL) {
     int cur = ha_dbus_compat_get_brightness (shell->dbus_compat);
     shell->pre_bedside_brightness = cur;
-    if (cur > 12)
-      ha_dbus_compat_set_brightness (shell->dbus_compat, 8);
+    if (cur > 6)
+      ha_dbus_compat_ramp_brightness (shell->dbus_compat, 3, reduced ? 200 : 1200);
     shell->bedside_dimmed = TRUE;
   } else if (!want_bedside && shell->bedside_dimmed && shell->dbus_compat != NULL) {
-    ha_dbus_compat_set_brightness (shell->dbus_compat, MAX (15, shell->pre_bedside_brightness));
+    ha_dbus_compat_ramp_brightness (shell->dbus_compat,
+                                    MAX (12, shell->pre_bedside_brightness),
+                                    reduced ? 180 : 600);
     shell->bedside_dimmed = FALSE;
   }
 }
@@ -498,13 +565,15 @@ on_screensaver_changed (gboolean active, gpointer user_data)
   HaShellApp *shell = user_data;
   if (shell->overlay == NULL)
     return;
+  clear_dusk_cue (shell);
   sync_bedside_dimming (shell, active);
   if (active) {
-    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_STANDBY);
+    shell->empty_since_us = 0;
+    ha_layer_overlay_show_standby_animated (shell->overlay);
   } else {
     shell->last_activity_us = g_get_monotonic_time ();
-    if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_STANDBY)
-      ha_layer_overlay_hide (shell->overlay);
+    shell->empty_since_us = 0;
+    ha_layer_overlay_dismiss_standby_animated (shell->overlay);
   }
 }
 
@@ -696,6 +765,9 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   ha_layer_dashboard_set_model_callback (shell->dashboard, on_dashboard_model_changed, shell);
   ha_layer_dashboard_set_motion_callback (shell->dashboard, on_dashboard_motion_active, shell);
   ha_layer_overlay_set_perf_callback (shell->overlay, on_perf_hud_toggled, shell);
+  ha_layer_overlay_set_reduced_motion (shell->overlay,
+                                       ha_wallpaper_get_reduced_motion (shell->wallpaper));
+  ha_layer_overlay_set_motion_callback (shell->overlay, on_dashboard_motion_active, shell);
   on_dashboard_model_changed (ha_layer_dashboard_get_model_root (shell->dashboard), shell);
   sync_surface_tone (shell);
   ha_layer_overlay_update_standby_info (shell->overlay,
@@ -743,6 +815,14 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   shell->status_source = ha_status_source_new (on_status_changed, shell);
   on_status_changed (shell);
 
+  shell->last_presence_zone = HA_PRESENCE_ZONE_UNKNOWN;
+  shell->presence_source = ha_presence_source_new (on_presence_changed, shell);
+  {
+    const HaPresenceSnapshot *snap = ha_presence_source_get_snapshot (shell->presence_source);
+    if (snap != NULL && snap->valid)
+      on_presence_changed (snap, shell);
+  }
+
   update_clock_tick (shell);
   update_sys_tick (shell);
   sync_photo_rotate_timer (shell);
@@ -780,6 +860,7 @@ ha_shell_app_free (HaShellApp *shell)
   g_clear_handle_id (&shell->sys_source_id, g_source_remove);
   g_clear_handle_id (&shell->rotate_source_id, g_source_remove);
   g_clear_handle_id (&shell->idle_check_id, g_source_remove);
+  g_clear_handle_id (&shell->dusk_check_id, g_source_remove);
   g_clear_handle_id (&shell->usr1_source_id, g_source_remove);
   g_clear_handle_id (&shell->usr2_source_id, g_source_remove);
   if (shell->wallpaper != NULL && shell->wp_listener_id != 0)
@@ -789,6 +870,7 @@ ha_shell_app_free (HaShellApp *shell)
   if (shell->cancellable != NULL)
     g_cancellable_cancel (shell->cancellable);
   g_clear_object (&shell->cancellable);
+  g_clear_pointer (&shell->presence_source, ha_presence_source_free);
   g_clear_pointer (&shell->status_source, ha_status_source_free);
   g_clear_pointer (&shell->perf, ha_perf_monitor_free);
   g_clear_pointer (&shell->overlay, ha_layer_overlay_free);

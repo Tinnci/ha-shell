@@ -1,8 +1,11 @@
 #include "dbus-compat.h"
 
+#include <glib/gstdio.h>
 #include <glob.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 static const char screensaver_introspection_xml[] =
   "<node>"
@@ -48,12 +51,68 @@ struct _HaDbusCompat {
   gint64 screensaver_changed_us;
   int brightness;
   char *backlight_dir;
+  char *backlight_name;
   int max_raw_brightness;
+  gboolean started;
+  GDBusConnection *system_bus;
+  char *logind_session_path;
+  GCancellable *logind_cancellable;
+  guint ramp_source_id;
+  int ramp_start_pct;
+  int ramp_target_pct;
+  gint64 ramp_start_us;
+  int ramp_duration_ms;
+  int last_sent_raw;
   HaDbusScreenSaverCallback ss_cb;
   gpointer ss_cb_data;
   HaDbusBrightnessCallback bright_cb;
   gpointer bright_cb_data;
 };
+
+#define BRIGHTNESS_GAMMA      2.2
+#define BRIGHTNESS_LINEAR_TOE 0.10
+
+int
+ha_dbus_compat_brightness_pct_to_raw (int brightness_pct, int max_raw)
+{
+  int clamped = CLAMP (brightness_pct, 0, 100);
+  double x;
+  double y;
+
+  if (max_raw <= 0 || clamped <= 0)
+    return 0;
+  if (clamped >= 100)
+    return max_raw;
+
+  x = (double) clamped / 100.0;
+  y = BRIGHTNESS_LINEAR_TOE * x + (1.0 - BRIGHTNESS_LINEAR_TOE) * pow (x, BRIGHTNESS_GAMMA);
+  return CLAMP ((int) llround ((double) max_raw * y), 1, max_raw);
+}
+
+int
+ha_dbus_compat_brightness_raw_to_pct (int raw, int max_raw)
+{
+  double target_y;
+  double lo = 0.0;
+  double hi = 1.0;
+
+  if (max_raw <= 0 || raw <= 0)
+    return 0;
+  if (raw >= max_raw)
+    return 100;
+
+  target_y = (double) raw / (double) max_raw;
+  for (int i = 0; i < 24; i++) {
+    double mid = 0.5 * (lo + hi);
+    double y = BRIGHTNESS_LINEAR_TOE * mid + (1.0 - BRIGHTNESS_LINEAR_TOE) * pow (mid, BRIGHTNESS_GAMMA);
+    if (y < target_y)
+      lo = mid;
+    else
+      hi = mid;
+  }
+
+  return CLAMP ((int) llround (100.0 * 0.5 * (lo + hi)), 1, 100);
+}
 
 static void
 detect_backlight (HaDbusCompat *compat)
@@ -75,10 +134,11 @@ detect_backlight (HaDbusCompat *compat)
       int max_val = atoi (max_str);
       if (max_val > 0) {
         compat->backlight_dir = g_strdup (matches.gl_pathv[i]);
+        compat->backlight_name = g_path_get_basename (matches.gl_pathv[i]);
         compat->max_raw_brightness = max_val;
         if (g_file_get_contents (actual_path, &actual_str, NULL, NULL)) {
           int raw = atoi (actual_str);
-          compat->brightness = CLAMP ((int) ((raw * 100.0 / max_val) + 0.5), 0, 100);
+          compat->brightness = ha_dbus_compat_brightness_raw_to_pct (raw, max_val);
         }
         break;
       }
@@ -87,22 +147,138 @@ detect_backlight (HaDbusCompat *compat)
   globfree (&matches);
 }
 
+static const char *
+ensure_logind_session_path (HaDbusCompat *compat)
+{
+  g_autoptr (GError) err = NULL;
+  g_autoptr (GVariant) reply = NULL;
+  g_autoptr (GVariant) sessions = NULL;
+  GVariantIter iter;
+  const char *sid = NULL;
+  guint32 uid = 0;
+  const char *user = NULL;
+  const char *seat = NULL;
+  const char *path = NULL;
+  g_autofree char *fallback_path = NULL;
+  guint32 self_uid = (guint32) getuid ();
+
+  if (compat->system_bus == NULL) {
+    compat->system_bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, &err);
+    if (compat->system_bus == NULL) {
+      g_debug ("System bus unavailable for backlight control: %s", err ? err->message : "unknown");
+      return NULL;
+    }
+  }
+
+  if (compat->logind_session_path != NULL)
+    return compat->logind_session_path;
+
+  reply = g_dbus_connection_call_sync (compat->system_bus,
+                                       "org.freedesktop.login1",
+                                       "/org/freedesktop/login1",
+                                       "org.freedesktop.login1.Manager",
+                                       "ListSessions",
+                                       NULL,
+                                       G_VARIANT_TYPE ("(a(susso))"),
+                                       G_DBUS_CALL_FLAGS_NONE,
+                                       1000,
+                                       NULL,
+                                       &err);
+  if (reply == NULL) {
+    g_debug ("logind ListSessions failed: %s", err ? err->message : "unknown");
+    compat->logind_session_path = g_strdup ("/org/freedesktop/login1/session/auto");
+    return compat->logind_session_path;
+  }
+
+  sessions = g_variant_get_child_value (reply, 0);
+  g_variant_iter_init (&iter, sessions);
+  while (g_variant_iter_next (&iter, "(&su&s&s&o)", &sid, &uid, &user, &seat, &path)) {
+    if (uid != self_uid)
+      continue;
+    if (seat != NULL && seat[0] != '\0') {
+      if (g_strcmp0 (seat, "seat0") == 0) {
+        compat->logind_session_path = g_strdup (path);
+        break;
+      }
+      if (fallback_path == NULL)
+        fallback_path = g_strdup (path);
+    } else if (fallback_path == NULL) {
+      fallback_path = g_strdup (path);
+    }
+  }
+
+  if (compat->logind_session_path == NULL) {
+    compat->logind_session_path = fallback_path != NULL
+      ? g_steal_pointer (&fallback_path)
+      : g_strdup ("/org/freedesktop/login1/session/auto");
+  }
+
+  return compat->logind_session_path;
+}
+
 static void
-write_backlight_if_writable (HaDbusCompat *compat, int brightness)
+on_logind_brightness_done (GObject      *source_object,
+                           GAsyncResult *res,
+                           gpointer      user_data)
+{
+  g_autoptr (GError) err = NULL;
+  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source_object), res, &err);
+
+  if (reply == NULL) {
+    if (!g_error_matches (err, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+      HaDbusCompat *compat = user_data;
+      g_debug ("logind SetBrightness failed: %s", err ? err->message : "unknown");
+      g_clear_pointer (&compat->logind_session_path, g_free);
+    }
+  }
+}
+
+static void
+apply_backlight_brightness_raw (HaDbusCompat *compat, int raw)
 {
   g_autofree char *bl_path = NULL;
-  g_autofree char *val_str = NULL;
-  int raw;
+  const char *session_path;
 
-  if (compat->backlight_dir == NULL || compat->max_raw_brightness <= 0)
+  if (!compat->started || compat->backlight_dir == NULL || compat->max_raw_brightness <= 0)
     return;
 
+  raw = CLAMP (raw, 0, compat->max_raw_brightness);
+  compat->last_sent_raw = raw;
   bl_path = g_build_filename (compat->backlight_dir, "brightness", NULL);
-  raw = CLAMP ((int) ((compat->max_raw_brightness * brightness / 100.0) + 0.5), 1, compat->max_raw_brightness);
-  if (brightness == 0)
-    raw = 0;
-  val_str = g_strdup_printf ("%d\n", raw);
-  g_file_set_contents (bl_path, val_str, -1, NULL);
+  if (g_access (bl_path, W_OK) == 0) {
+    g_autofree char *val_str = g_strdup_printf ("%d\n", raw);
+    g_file_set_contents (bl_path, val_str, -1, NULL);
+    return;
+  }
+
+  if (compat->backlight_name == NULL)
+    return;
+
+  session_path = ensure_logind_session_path (compat);
+  if (session_path == NULL || compat->system_bus == NULL)
+    return;
+
+  g_dbus_connection_call (compat->system_bus,
+                          "org.freedesktop.login1",
+                          session_path,
+                          "org.freedesktop.login1.Session",
+                          "SetBrightness",
+                          g_variant_new ("(ssu)", "backlight", compat->backlight_name, (guint32) raw),
+                          NULL,
+                          G_DBUS_CALL_FLAGS_NONE,
+                          1500,
+                          compat->logind_cancellable,
+                          on_logind_brightness_done,
+                          compat);
+}
+
+static void
+apply_backlight_brightness (HaDbusCompat *compat, int brightness)
+{
+  if (!compat->started || compat->backlight_dir == NULL || compat->max_raw_brightness <= 0)
+    return;
+  apply_backlight_brightness_raw (compat,
+                                  ha_dbus_compat_brightness_pct_to_raw (brightness, compat->max_raw_brightness));
 }
 
 static void
@@ -327,6 +503,8 @@ ha_dbus_compat_new (void)
   compat->screensaver_active = FALSE;
   compat->screensaver_changed_us = g_get_monotonic_time ();
   compat->brightness = 75;
+  compat->last_sent_raw = -1;
+  compat->logind_cancellable = g_cancellable_new ();
   detect_backlight (compat);
 
   return compat;
@@ -336,6 +514,7 @@ void
 ha_dbus_compat_start (HaDbusCompat *compat)
 {
   g_return_if_fail (compat != NULL);
+  compat->started = TRUE;
 
   if (compat->ss_owner_id == 0) {
     compat->ss_owner_id = g_bus_own_name (G_BUS_TYPE_SESSION,
@@ -366,6 +545,10 @@ ha_dbus_compat_free (HaDbusCompat *compat)
   if (compat == NULL)
     return;
 
+  g_clear_handle_id (&compat->ramp_source_id, g_source_remove);
+  if (compat->logind_cancellable != NULL)
+    g_cancellable_cancel (compat->logind_cancellable);
+
   if (compat->connection != NULL) {
     if (compat->ss_reg_id != 0)
       g_dbus_connection_unregister_object (compat->connection, compat->ss_reg_id);
@@ -377,10 +560,14 @@ ha_dbus_compat_free (HaDbusCompat *compat)
   if (compat->power_owner_id != 0)
     g_bus_unown_name (compat->power_owner_id);
 
+  g_clear_object (&compat->logind_cancellable);
+  g_clear_object (&compat->system_bus);
   g_clear_object (&compat->connection);
   g_clear_pointer (&compat->ss_node, g_dbus_node_info_unref);
   g_clear_pointer (&compat->power_node, g_dbus_node_info_unref);
   g_clear_pointer (&compat->backlight_dir, g_free);
+  g_clear_pointer (&compat->backlight_name, g_free);
+  g_clear_pointer (&compat->logind_session_path, g_free);
   g_free (compat);
 }
 
@@ -422,20 +609,82 @@ ha_dbus_compat_get_brightness (const HaDbusCompat *compat)
   return compat->brightness;
 }
 
+static gboolean
+on_brightness_ramp_tick (gpointer user_data)
+{
+  HaDbusCompat *compat = user_data;
+  gint64 now_us = g_get_monotonic_time ();
+  double elapsed_ms = (double) (now_us - compat->ramp_start_us) / 1000.0;
+  double t = compat->ramp_duration_ms > 0
+    ? CLAMP (elapsed_ms / (double) compat->ramp_duration_ms, 0.0, 1.0)
+    : 1.0;
+  double eased = t * t * (3.0 - 2.0 * t);
+  int cur_pct = CLAMP ((int) llround ((double) compat->ramp_start_pct +
+                                      (double) (compat->ramp_target_pct - compat->ramp_start_pct) * eased),
+                       0, 100);
+  int raw = compat->max_raw_brightness > 0
+    ? ha_dbus_compat_brightness_pct_to_raw (cur_pct, compat->max_raw_brightness)
+    : cur_pct;
+
+  if (raw != compat->last_sent_raw)
+    apply_backlight_brightness_raw (compat, raw);
+
+  if (compat->brightness != cur_pct) {
+    compat->brightness = cur_pct;
+    emit_brightness_changed (compat);
+    if (compat->bright_cb != NULL)
+      compat->bright_cb (cur_pct, compat->bright_cb_data);
+  }
+
+  if (t >= 1.0) {
+    compat->ramp_source_id = 0;
+    return G_SOURCE_REMOVE;
+  }
+  return G_SOURCE_CONTINUE;
+}
+
 gboolean
 ha_dbus_compat_set_brightness (HaDbusCompat *compat, int brightness)
 {
   int clamped = CLAMP (brightness, 0, 100);
   g_return_val_if_fail (compat != NULL, FALSE);
 
+  g_clear_handle_id (&compat->ramp_source_id, g_source_remove);
   if (compat->brightness == clamped)
     return FALSE;
 
   compat->brightness = clamped;
-  write_backlight_if_writable (compat, clamped);
+  apply_backlight_brightness (compat, clamped);
   emit_brightness_changed (compat);
   if (compat->bright_cb != NULL)
     compat->bright_cb (clamped, compat->bright_cb_data);
+  return TRUE;
+}
+
+gboolean
+ha_dbus_compat_ramp_brightness (HaDbusCompat *compat, int target_brightness, int duration_ms)
+{
+  int clamped = CLAMP (target_brightness, 0, 100);
+  g_return_val_if_fail (compat != NULL, FALSE);
+
+  g_clear_handle_id (&compat->ramp_source_id, g_source_remove);
+
+  if (!compat->started || duration_ms <= 0)
+    return ha_dbus_compat_set_brightness (compat, clamped);
+
+  if (compat->brightness == clamped) {
+    apply_backlight_brightness (compat, clamped);
+    return FALSE;
+  }
+
+  compat->ramp_start_pct = compat->brightness;
+  compat->ramp_target_pct = clamped;
+  compat->ramp_start_us = g_get_monotonic_time ();
+  compat->ramp_duration_ms = duration_ms;
+  compat->last_sent_raw = compat->max_raw_brightness > 0
+    ? ha_dbus_compat_brightness_pct_to_raw (compat->brightness, compat->max_raw_brightness)
+    : -1;
+  compat->ramp_source_id = g_timeout_add (40, on_brightness_ramp_tick, compat);
   return TRUE;
 }
 

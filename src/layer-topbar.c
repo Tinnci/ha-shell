@@ -8,6 +8,8 @@
 struct _HaLayerTopbar {
   GtkWindow *window;
   gboolean windowed;
+  GtkWidget *outer_overlay;
+  GtkWidget *dusk_bar;
   GtkWidget *bar;
   GtkWidget *left_box;
   GtkLabel *clock_label;
@@ -28,6 +30,7 @@ struct _HaLayerTopbar {
   gboolean status_seen;
   gboolean voice_active;
   gboolean low_battery;
+  gboolean dusk_cue;
   int battery_percent;
   HaTopbarActionFunc on_control_center;
   HaTopbarActionFunc on_voice_clicked;
@@ -80,6 +83,7 @@ sync_topbar_mode (HaLayerTopbar *topbar)
   gboolean app_mode;
   gboolean ha_offline;
   gboolean show_alert;
+  gboolean show_bar;
   gboolean need_visible;
   gboolean zh;
 
@@ -90,7 +94,8 @@ sync_topbar_mode (HaLayerTopbar *topbar)
   app_mode = topbar->running_count > 0;
   ha_offline = topbar->status_seen && !topbar->ha_live;
   show_alert = !app_mode && (ha_offline || topbar->low_battery);
-  need_visible = app_mode || topbar->voice_active || show_alert;
+  show_bar = app_mode || topbar->voice_active || show_alert;
+  need_visible = show_bar || topbar->dusk_cue;
 
   if (topbar->left_box != NULL)
     gtk_widget_set_visible (topbar->left_box, app_mode);
@@ -111,11 +116,20 @@ sync_topbar_mode (HaLayerTopbar *topbar)
     }
   }
 
+  if (topbar->dusk_bar != NULL) {
+    gtk_widget_set_visible (topbar->dusk_bar, topbar->dusk_cue);
+    if (topbar->dusk_cue)
+      gtk_widget_add_css_class (topbar->dusk_bar, "hv-dusk-active");
+    else
+      gtk_widget_remove_css_class (topbar->dusk_bar, "hv-dusk-active");
+  }
+
   if (app_mode)
     gtk_widget_add_css_class (topbar->bar, "ha-topbar-app-mode");
   else
     gtk_widget_remove_css_class (topbar->bar, "ha-topbar-app-mode");
 
+  gtk_widget_set_visible (topbar->bar, show_bar);
   if (!topbar->windowed && gtk_layer_is_supported ()) {
     if (app_mode)
       gtk_layer_auto_exclusive_zone_enable (topbar->window);
@@ -124,8 +138,8 @@ sync_topbar_mode (HaLayerTopbar *topbar)
     gtk_widget_set_visible (GTK_WIDGET (topbar->window), need_visible);
     if (need_visible)
       gtk_window_present (topbar->window);
-  } else {
-    gtk_widget_set_visible (topbar->bar, need_visible);
+  } else if (topbar->outer_overlay != NULL) {
+    gtk_widget_set_visible (topbar->outer_overlay, need_visible);
   }
 }
 
@@ -248,7 +262,21 @@ ha_layer_topbar_new (GtkApplication     *app,
     g_signal_connect (down_drag, "drag-end", G_CALLBACK (on_topbar_drag_end), topbar);
     gtk_widget_add_controller (bar, GTK_EVENT_CONTROLLER (down_drag));
   }
-  gtk_window_set_child (topbar->window, bar);
+  {
+    GtkWidget *outer = gtk_overlay_new ();
+    topbar->outer_overlay = outer;
+    topbar->dusk_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_size_request (topbar->dusk_bar, -1, 2);
+    gtk_widget_set_hexpand (topbar->dusk_bar, TRUE);
+    gtk_widget_set_halign (topbar->dusk_bar, GTK_ALIGN_FILL);
+    gtk_widget_set_valign (topbar->dusk_bar, GTK_ALIGN_START);
+    gtk_widget_set_can_target (topbar->dusk_bar, FALSE);
+    gtk_widget_add_css_class (topbar->dusk_bar, "hv-dusk-bar");
+    gtk_widget_set_visible (topbar->dusk_bar, FALSE);
+    gtk_overlay_set_child (GTK_OVERLAY (outer), bar);
+    gtk_overlay_add_overlay (GTK_OVERLAY (outer), topbar->dusk_bar);
+    gtk_window_set_child (topbar->window, outer);
+  }
   sync_topbar_mode (topbar);
 
   return topbar;
@@ -404,4 +432,16 @@ ha_layer_topbar_set_light_surface (HaLayerTopbar *topbar,
     if (child != NULL)
       gtk_widget_remove_css_class (child, "ha-light-surface");
   }
+}
+
+void
+ha_layer_topbar_set_dusk_cue (HaLayerTopbar *topbar,
+                              gboolean       active)
+{
+  g_return_if_fail (topbar != NULL);
+  active = !!active;
+  if (topbar->dusk_cue == active)
+    return;
+  topbar->dusk_cue = active;
+  sync_topbar_mode (topbar);
 }

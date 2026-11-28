@@ -1,6 +1,7 @@
 #pragma once
 
 #include "dbus-compat.h"
+#include "ha-presence-motion.h"
 #include "ha-status-model.h"
 #include "ha-voice-motion.h"
 #include "sys-status.h"
@@ -63,6 +64,14 @@ void ha_layer_overlay_update_standby_info (HaLayerOverlay *overlay,
                                            gboolean        ha_live);
 void ha_layer_overlay_set_standby_bedside (HaLayerOverlay *overlay, gboolean bedside);
 gboolean ha_layer_overlay_get_standby_bedside (const HaLayerOverlay *overlay);
+
+void ha_layer_overlay_show_standby_animated (HaLayerOverlay *overlay);
+void ha_layer_overlay_dismiss_standby_animated (HaLayerOverlay *overlay);
+void ha_layer_overlay_set_presence_zone (HaLayerOverlay *overlay, HaPresenceZone zone);
+void ha_layer_overlay_set_reduced_motion (HaLayerOverlay *overlay, gboolean reduced_motion);
+void ha_layer_overlay_set_motion_callback (HaLayerOverlay *overlay,
+                                           void          (*callback) (gboolean active, gpointer user_data),
+                                           gpointer        user_data);
 
 void ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
                                     HaVoiceMotionProfile  profile,

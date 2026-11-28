@@ -185,6 +185,246 @@ ha_overlay_sheet_init (HaOverlaySheet *self)
   (void) self;
 }
 
+/* GPU-Native Spatial StandBy Veil & Ambient Recognition Wrapper */
+#define HA_TYPE_STANDBY_VEIL (ha_standby_veil_get_type ())
+G_DECLARE_FINAL_TYPE (HaStandbyVeil, ha_standby_veil, HA, STANDBY_VEIL, GtkWidget)
+
+struct _HaStandbyVeil {
+  GtkWidget parent_instance;
+  GtkWidget *child;
+  HaLayerOverlay *owner;
+  HaPresenceVeilState state;
+  HaPresenceZone zone;
+  guint tick_id;
+  gint64 last_tick_us;
+  gint64 anim_start_us;
+  gboolean dismissing;
+  gboolean motion_reported;
+  HaVeilPerfRing perf;
+  GdkTexture *bg_cache;
+  GdkTexture *content_cache;
+  graphene_rect_t content_bounds;
+  guint64 cache_gen;
+  int cache_w;
+  int cache_h;
+  HaStandbyStyle cache_style;
+  gboolean cache_bedside;
+};
+
+G_DEFINE_TYPE (HaStandbyVeil, ha_standby_veil, GTK_TYPE_WIDGET)
+
+static void standby_veil_stop (HaStandbyVeil *self, gboolean flush_perf);
+static void standby_veil_kick (HaStandbyVeil *self);
+
+static GdkTexture *
+bake_standby_bg_texture (HaWallpaper    *wp,
+                         int             w,
+                         int             h,
+                         HaStandbyStyle  style,
+                         gboolean        bedside)
+{
+  cairo_surface_t *dst;
+  cairo_t *cr;
+  int bw = w;
+  int bh = h;
+
+  if (wp == NULL) {
+    bw = 8;
+    bh = 8;
+  } else if (style != HA_STANDBY_STYLE_PHOTO_FRAME) {
+    cairo_surface_t *deep = ha_wallpaper_get_deep_glass_surface (wp);
+    if (deep != NULL) {
+      bw = MAX (8, cairo_image_surface_get_width (deep));
+      bh = MAX (8, cairo_image_surface_get_height (deep));
+    } else {
+      bw = 64;
+      bh = 40;
+    }
+  }
+
+  dst = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, bw, bh);
+  cr = cairo_create (dst);
+
+  if (wp == NULL) {
+    cairo_set_source_rgba (cr, 0.02, 0.04, 0.08, 0.68);
+    cairo_paint (cr);
+  } else if (style == HA_STANDBY_STYLE_PHOTO_FRAME) {
+    cairo_surface_t *base = ha_wallpaper_get_base_surface (wp);
+    if (base != NULL) {
+      int sw = cairo_image_surface_get_width (base);
+      int sh = cairo_image_surface_get_height (base);
+      cairo_save (cr);
+      cairo_scale (cr, (double) bw / (double) sw, (double) bh / (double) sh);
+      cairo_set_source_surface (cr, base, 0, 0);
+      cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
+      cairo_paint (cr);
+      cairo_restore (cr);
+    } else {
+      cairo_set_source_rgba (cr, 0.04, 0.06, 0.10, 1.0);
+      cairo_paint (cr);
+    }
+
+    if (bedside) {
+      cairo_set_source_rgba (cr, 0.01, 0.008, 0.008, 0.94);
+      cairo_paint (cr);
+    } else {
+      cairo_pattern_t *scrim;
+      ha_cairo_paint_progressive_blur (cr, wp, 0.0, 0.0, (double) bw, (double) bh,
+                                       bh * 0.42, (double) bh, 1.0);
+      scrim = cairo_pattern_create_linear (0.0, bh * 0.35, 0.0, (double) bh);
+      cairo_pattern_add_color_stop_rgba (scrim, 0.0, 0.02, 0.04, 0.08, 0.0);
+      cairo_pattern_add_color_stop_rgba (scrim, 1.0, 0.02, 0.04, 0.08, 0.42);
+      cairo_set_source (cr, scrim);
+      cairo_paint (cr);
+      cairo_pattern_destroy (scrim);
+    }
+  } else {
+    cairo_surface_t *deep = ha_wallpaper_get_deep_glass_surface (wp);
+    if (deep != NULL) {
+      int sw = cairo_image_surface_get_width (deep);
+      int sh = cairo_image_surface_get_height (deep);
+      if (sw != bw || sh != bh) {
+        cairo_save (cr);
+        cairo_scale (cr, (double) bw / (double) sw, (double) bh / (double) sh);
+        cairo_set_source_surface (cr, deep, 0, 0);
+        cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
+        cairo_paint (cr);
+        cairo_restore (cr);
+      } else {
+        cairo_set_source_surface (cr, deep, 0, 0);
+        cairo_paint (cr);
+      }
+    }
+    if (bedside)
+      cairo_set_source_rgba (cr, 0.01, 0.008, 0.008, 0.94);
+    else
+      cairo_set_source_rgba (cr, 0.02, 0.04, 0.08, 0.68);
+    cairo_paint (cr);
+  }
+
+  cairo_destroy (cr);
+  cairo_surface_flush (dst);
+  {
+    int stride = cairo_image_surface_get_stride (dst);
+    const unsigned char *data = cairo_image_surface_get_data (dst);
+    g_autoptr (GBytes) bytes = g_bytes_new (data, (gsize) stride * (gsize) bh);
+    GdkTexture *tex = gdk_memory_texture_new (bw,
+                                              bh,
+                                              GDK_MEMORY_B8G8R8A8_PREMULTIPLIED,
+                                              bytes,
+                                              (gsize) stride);
+    cairo_surface_destroy (dst);
+    return tex;
+  }
+}
+
+static void
+standby_veil_ensure_content_cache (HaStandbyVeil *self)
+{
+  GtkNative *native;
+  GskRenderer *renderer;
+  GtkSnapshot *snap;
+  g_autoptr (GskRenderNode) node = NULL;
+  graphene_rect_t bounds;
+
+  if (self->content_cache != NULL || self->child == NULL ||
+      !gtk_widget_get_mapped (GTK_WIDGET (self)) ||
+      !gtk_widget_get_child_visible (self->child) ||
+      gtk_widget_get_width (self->child) < 2 ||
+      gtk_widget_get_height (self->child) < 2)
+    return;
+
+  native = gtk_widget_get_native (GTK_WIDGET (self));
+  renderer = native != NULL ? gtk_native_get_renderer (native) : NULL;
+  if (renderer == NULL || !gsk_renderer_is_realized (renderer))
+    return;
+
+  snap = gtk_snapshot_new ();
+  gtk_widget_snapshot_child (GTK_WIDGET (self), self->child, snap);
+  node = gtk_snapshot_free_to_node (snap);
+  if (node == NULL)
+    return;
+
+  gsk_render_node_get_bounds (node, &bounds);
+  if (bounds.size.width < 2.0f || bounds.size.height < 2.0f)
+    return;
+
+  bounds.origin.x -= 2.0f;
+  bounds.origin.y -= 2.0f;
+  bounds.size.width += 4.0f;
+  bounds.size.height += 4.0f;
+  self->content_cache = gsk_renderer_render_texture (renderer, node, &bounds);
+  self->content_bounds = bounds;
+}
+
+static void
+ha_standby_veil_measure (GtkWidget      *widget,
+                         GtkOrientation  orientation,
+                         int             for_size,
+                         int            *minimum,
+                         int            *natural,
+                         int            *minimum_baseline,
+                         int            *natural_baseline)
+{
+  HaStandbyVeil *self = HA_STANDBY_VEIL (widget);
+  int min_s = 0, nat_s = 0;
+
+  if (self->child != NULL && gtk_widget_should_layout (self->child))
+    gtk_widget_measure (self->child, orientation, for_size, &min_s, &nat_s, NULL, NULL);
+
+  if (minimum != NULL)
+    *minimum = min_s;
+  if (natural != NULL)
+    *natural = nat_s;
+  if (minimum_baseline != NULL)
+    *minimum_baseline = -1;
+  if (natural_baseline != NULL)
+    *natural_baseline = -1;
+}
+
+static void
+ha_standby_veil_size_allocate (GtkWidget *widget, int width, int height, int baseline)
+{
+  HaStandbyVeil *self = HA_STANDBY_VEIL (widget);
+  GtkAllocation alloc = { 0, 0, width, height };
+  (void) baseline;
+  if (self->child != NULL)
+    gtk_widget_size_allocate (self->child, &alloc, -1);
+}
+
+static void
+ha_standby_veil_dispose (GObject *obj)
+{
+  HaStandbyVeil *self = HA_STANDBY_VEIL (obj);
+  standby_veil_stop (self, FALSE);
+  g_clear_object (&self->bg_cache);
+  g_clear_object (&self->content_cache);
+  g_clear_pointer (&self->child, gtk_widget_unparent);
+  G_OBJECT_CLASS (ha_standby_veil_parent_class)->dispose (obj);
+}
+
+static void ha_standby_veil_snapshot (GtkWidget *widget, GtkSnapshot *snapshot);
+
+static void
+ha_standby_veil_class_init (HaStandbyVeilClass *klass)
+{
+  GObjectClass *obj_class = G_OBJECT_CLASS (klass);
+  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  obj_class->dispose = ha_standby_veil_dispose;
+  widget_class->measure = ha_standby_veil_measure;
+  widget_class->size_allocate = ha_standby_veil_size_allocate;
+  widget_class->snapshot = ha_standby_veil_snapshot;
+}
+
+static void
+ha_standby_veil_init (HaStandbyVeil *self)
+{
+  ha_presence_veil_init (&self->state, 1.0, FALSE);
+  self->zone = HA_PRESENCE_ZONE_UNKNOWN;
+  ha_veil_perf_ring_reset (&self->perf);
+}
+
 struct _HaLayerOverlay {
   GtkWindow *window;
   GtkWidget *backdrop;
@@ -248,7 +488,6 @@ struct _HaLayerOverlay {
 
   /* Standby Clock Face */
   GtkWidget *standby_root;
-  GtkWidget *standby_bg;
   GtkWidget *standby_layout;
   GtkLabel *standby_bedside_badge;
   GtkLabel *standby_clock;
@@ -263,6 +502,8 @@ struct _HaLayerOverlay {
   GtkWidget *standby_dot;
   GtkLabel *standby_hint;
   gboolean standby_bedside;
+  gboolean reduced_motion;
+  HaPresenceZone presence_zone;
 
   /* Style menu (Bento grid layout picker) */
   GtkWidget *layout_cards[6];
@@ -278,6 +519,8 @@ struct _HaLayerOverlay {
   HaVoiceMotionProfile voice_profile;
   guint voice_redraw_id;
   guint wp_listener_id;
+  void (*motion_cb) (gboolean active, gpointer user_data);
+  gpointer motion_user_data;
   gboolean updating_slider;
   gboolean windowed;
 };
@@ -320,53 +563,239 @@ sync_voice_timer (HaLayerOverlay *overlay)
   }
 }
 
-static void
-on_standby_bg_draw (GtkDrawingArea *area, cairo_t *cr, int w, int h, gpointer user_data)
+static const char *
+veil_detect_renderer_name (GtkWidget *widget)
 {
-  HaLayerOverlay *overlay = user_data;
-  cairo_surface_t *surf;
-  HaStandbyStyle style = HA_STANDBY_STYLE_MINIMAL;
-  (void) area;
+  GtkNative *native = gtk_widget_get_native (widget);
+  GskRenderer *renderer = native != NULL ? gtk_native_get_renderer (native) : NULL;
+  return renderer != NULL ? G_OBJECT_TYPE_NAME (renderer) : "unknown";
+}
 
-  if (w < 4 || h < 4)
+static void
+standby_veil_report_motion (HaStandbyVeil *self, gboolean active)
+{
+  active = !!active;
+  if (self->motion_reported == active)
+    return;
+  self->motion_reported = active;
+  if (self->owner != NULL && self->owner->motion_cb != NULL)
+    self->owner->motion_cb (active, self->owner->motion_user_data);
+}
+
+static void
+standby_veil_stop (HaStandbyVeil *self, gboolean flush_perf)
+{
+  if (self->tick_id != 0) {
+    gtk_widget_remove_tick_callback (GTK_WIDGET (self), self->tick_id);
+    self->tick_id = 0;
+  }
+  self->last_tick_us = 0;
+  g_clear_object (&self->content_cache);
+  if (flush_perf) {
+    const char *override_perf = g_getenv ("HA_SHELL_VEIL_PERF_FILE");
+    ha_veil_perf_ring_write_json (&self->perf,
+                                  veil_detect_renderer_name (GTK_WIDGET (self)),
+                                  override_perf);
+  }
+  standby_veil_report_motion (self, FALSE);
+}
+
+static gboolean
+on_standby_veil_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer user_data)
+{
+  HaStandbyVeil *self = HA_STANDBY_VEIL (user_data);
+  gint64 now_us = gdk_frame_clock_get_frame_time (clock);
+  double interval_ms = 0.0;
+  double dt;
+  gboolean running;
+  gboolean dismiss;
+
+  if (now_us <= 0)
+    now_us = g_get_monotonic_time ();
+
+  if (self->last_tick_us > 0) {
+    interval_ms = (double) (now_us - self->last_tick_us) / 1000.0;
+    dt = interval_ms / 1000.0;
+  } else {
+    dt = 1.0 / 60.0;
+  }
+  self->last_tick_us = now_us;
+
+  standby_veil_ensure_content_cache (self);
+
+  running = ha_presence_veil_step (&self->state, dt);
+  if (interval_ms > 0.0) {
+    double dur_ms = self->anim_start_us > 0
+      ? (double) (now_us - self->anim_start_us) / 1000.0
+      : 0.0;
+    ha_veil_perf_ring_record (&self->perf, interval_ms, -1.0, running ? -1.0 : dur_ms);
+  } else if (!running && self->anim_start_us > 0) {
+    ha_veil_perf_ring_record (&self->perf, 0.0, 0.0,
+                              (double) (now_us - self->anim_start_us) / 1000.0);
+  }
+
+  gtk_widget_queue_draw (widget);
+
+  if (running)
+    return G_SOURCE_CONTINUE;
+
+  self->tick_id = 0;
+  self->last_tick_us = 0;
+  self->anim_start_us = 0;
+  dismiss = self->dismissing;
+  self->dismissing = FALSE;
+  g_clear_object (&self->content_cache);
+  ha_veil_perf_ring_write_json (&self->perf,
+                                veil_detect_renderer_name (widget),
+                                g_getenv ("HA_SHELL_VEIL_PERF_FILE"));
+  standby_veil_report_motion (self, FALSE);
+  if (dismiss && self->owner != NULL && self->owner->mode == HA_OVERLAY_MODE_NONE) {
+    if (self->owner->windowed)
+      gtk_widget_set_visible (self->owner->backdrop, FALSE);
+    else
+      gtk_widget_set_visible (GTK_WIDGET (self->owner->window), FALSE);
+  }
+  return G_SOURCE_REMOVE;
+}
+
+static void
+standby_veil_kick (HaStandbyVeil *self)
+{
+  if (self->tick_id != 0) {
+    gtk_widget_remove_tick_callback (GTK_WIDGET (self), self->tick_id);
+    self->tick_id = 0;
+  }
+  self->last_tick_us = 0;
+  self->anim_start_us = g_get_monotonic_time ();
+
+  if (!ha_presence_veil_is_active (&self->state)) {
+    gboolean dismiss = self->dismissing;
+    self->dismissing = FALSE;
+    self->anim_start_us = 0;
+    g_clear_object (&self->content_cache);
+    standby_veil_report_motion (self, FALSE);
+    gtk_widget_queue_draw (GTK_WIDGET (self));
+    if (dismiss && self->owner != NULL && self->owner->mode == HA_OVERLAY_MODE_NONE) {
+      if (self->owner->windowed)
+        gtk_widget_set_visible (self->owner->backdrop, FALSE);
+      else
+        gtk_widget_set_visible (GTK_WIDGET (self->owner->window), FALSE);
+    }
+    return;
+  }
+
+  standby_veil_ensure_content_cache (self);
+  standby_veil_report_motion (self, TRUE);
+  self->tick_id = gtk_widget_add_tick_callback (GTK_WIDGET (self), on_standby_veil_tick, self, NULL);
+}
+
+static void
+ha_standby_veil_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
+{
+  HaStandbyVeil *self = HA_STANDBY_VEIL (widget);
+  HaLayerOverlay *overlay = self->owner;
+  int w = gtk_widget_get_width (widget);
+  int h = gtk_widget_get_height (widget);
+  gint64 t0 = g_get_monotonic_time ();
+  HaPresenceVeilFrame f;
+  graphene_rect_t full;
+
+  if (w < 2 || h < 2 || overlay == NULL)
     return;
 
-  if (overlay->wallpaper != NULL) {
-    style = ha_wallpaper_get_standby_style (overlay->wallpaper);
-    surf = style == HA_STANDBY_STYLE_PHOTO_FRAME
-      ? ha_wallpaper_get_base_surface (overlay->wallpaper)
-      : ha_wallpaper_get_deep_glass_surface (overlay->wallpaper);
-    if (surf != NULL) {
-      int sw = cairo_image_surface_get_width (surf);
-      int sh = cairo_image_surface_get_height (surf);
-      cairo_save (cr);
-      cairo_scale (cr, (double) w / (double) sw, (double) h / (double) sh);
-      cairo_set_source_surface (cr, surf, 0, 0);
-      cairo_pattern_set_filter (cairo_get_source (cr), CAIRO_FILTER_BILINEAR);
-      cairo_paint (cr);
-      cairo_restore (cr);
+  f = ha_presence_veil_eval (&self->state);
+  full = GRAPHENE_RECT_INIT (0.0f, 0.0f, (float) w, (float) h);
+
+  if (f.bg_opacity > 0.002) {
+    HaWallpaper *wp = overlay->wallpaper;
+    HaStandbyStyle style = wp != NULL ? ha_wallpaper_get_standby_style (wp) : HA_STANDBY_STYLE_MINIMAL;
+    guint64 gen = wp != NULL ? ha_wallpaper_get_generation (wp) : 0;
+
+    if (wp != NULL &&
+        (ha_wallpaper_get_width (wp) != w || ha_wallpaper_get_height (wp) != h))
+      ha_wallpaper_set_size (wp, w, h);
+
+    if (self->bg_cache == NULL ||
+        self->cache_gen != gen ||
+        self->cache_w != w ||
+        self->cache_h != h ||
+        self->cache_style != style ||
+        self->cache_bedside != overlay->standby_bedside) {
+      g_clear_object (&self->bg_cache);
+      self->bg_cache = bake_standby_bg_texture (wp, w, h, style, overlay->standby_bedside);
+      self->cache_gen = gen;
+      self->cache_w = w;
+      self->cache_h = h;
+      self->cache_style = style;
+      self->cache_bedside = overlay->standby_bedside;
     }
-    if (overlay->standby_bedside) {
-      cairo_set_source_rgba (cr, 0.01, 0.008, 0.008, 0.94);
-      cairo_paint (cr);
-      return;
-    }
-    if (style == HA_STANDBY_STYLE_PHOTO_FRAME) {
-      cairo_pattern_t *scrim;
-      ha_cairo_paint_progressive_blur (cr, overlay->wallpaper, 0.0, 0.0, (double) w, (double) h,
-                                       h * 0.42, (double) h, 1.0);
-      scrim = cairo_pattern_create_linear (0.0, h * 0.35, 0.0, (double) h);
-      cairo_pattern_add_color_stop_rgba (scrim, 0.0, 0.02, 0.04, 0.08, 0.0);
-      cairo_pattern_add_color_stop_rgba (scrim, 1.0, 0.02, 0.04, 0.08, 0.42);
-      cairo_set_source (cr, scrim);
-      cairo_paint (cr);
-      cairo_pattern_destroy (scrim);
-      return;
+
+    if (self->bg_cache != NULL) {
+      /* Single-texture opacity fast path: zero FBO pass on GskGLRenderer */
+      if (f.bg_opacity < 0.998)
+        gtk_snapshot_push_opacity (snapshot, (float) f.bg_opacity);
+      gtk_snapshot_append_texture (snapshot, self->bg_cache, &full);
+      if (f.bg_opacity < 0.998)
+        gtk_snapshot_pop (snapshot);
     }
   }
 
-  cairo_set_source_rgba (cr, 0.02, 0.04, 0.08, 0.68);
-  cairo_paint (cr);
+  /* Kept outside bg push_opacity so bg_cache never allocates an offscreen FBO */
+  if (f.halo_alpha > 0.002) {
+    double hr = MAX (w, h) * 0.34;
+    double vr = MAX (w, h) * 0.24;
+    GskColorStop stops[2] = {
+      { 0.0f, overlay->standby_bedside
+                ? (GdkRGBA) { 0.85f, 0.36f, 0.26f, (float) (f.halo_alpha * 0.65) }
+                : (GdkRGBA) { 0.42f, 0.86f, 0.66f, (float) f.halo_alpha } },
+      { 1.0f, { 0.0f, 0.0f, 0.0f, 0.0f } },
+    };
+    gtk_snapshot_append_radial_gradient (snapshot,
+                                         &full,
+                                         &GRAPHENE_POINT_INIT ((float) (w * 0.5), (float) (h * 0.14)),
+                                         (float) hr,
+                                         (float) vr,
+                                         0.0f,
+                                         1.0f,
+                                         stops,
+                                         2);
+  }
+
+  if (self->child != NULL && f.content_opacity > 0.002) {
+    gboolean has_xform = fabs (f.content_offset_y) > 0.15 || fabs (f.content_scale - 1.0) > 0.001;
+    gboolean use_cache = (self->tick_id != 0 && self->content_cache != NULL);
+
+    if (has_xform) {
+      GskTransform *tf = gsk_transform_translate (NULL,
+                                                  &GRAPHENE_POINT_INIT (0.0f, (float) f.content_offset_y));
+      float sc = (float) f.content_scale;
+      tf = gsk_transform_translate (tf, &GRAPHENE_POINT_INIT ((float) (w * 0.5), (float) (h * 0.5)));
+      tf = gsk_transform_scale (tf, sc, sc);
+      tf = gsk_transform_translate (tf, &GRAPHENE_POINT_INIT ((float) (-w * 0.5), (float) (-h * 0.5)));
+      gtk_snapshot_save (snapshot);
+      gtk_snapshot_transform (snapshot, tf);
+      gsk_transform_unref (tf);
+    }
+
+    if (f.content_opacity < 0.998)
+      gtk_snapshot_push_opacity (snapshot, (float) f.content_opacity);
+
+    if (use_cache)
+      gtk_snapshot_append_texture (snapshot, self->content_cache, &self->content_bounds);
+    else
+      gtk_widget_snapshot_child (widget, self->child, snapshot);
+
+    if (f.content_opacity < 0.998)
+      gtk_snapshot_pop (snapshot);
+
+    if (has_xform)
+      gtk_snapshot_restore (snapshot);
+  }
+
+  if (self->tick_id != 0 && self->perf.count > 0) {
+    int prev_idx = (self->perf.head + HA_VEIL_PERF_HISTORY - 1) % HA_VEIL_PERF_HISTORY;
+    self->perf.paints_ms[prev_idx] = (double) (g_get_monotonic_time () - t0) / 1000.0;
+  }
 }
 
 static void
@@ -456,8 +885,12 @@ on_wp_changed (HaWallpaper *wp, gpointer user_data)
     if (GTK_IS_WIDGET (overlay->layout_previews[i]))
       gtk_widget_queue_draw (overlay->layout_previews[i]);
   }
-  if (GTK_IS_WIDGET (overlay->standby_bg))
-    gtk_widget_queue_draw (overlay->standby_bg);
+  if (GTK_IS_WIDGET (overlay->standby_root)) {
+    HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
+    g_clear_object (&veil->bg_cache);
+    g_clear_object (&veil->content_cache);
+    gtk_widget_queue_draw (overlay->standby_root);
+  }
 }
 
 static void
@@ -470,7 +903,8 @@ on_standby_tap_wake (GtkGestureClick *gesture, int n_press, double x, double y, 
   (void) y;
   if (overlay->dbus_compat != NULL)
     ha_dbus_compat_set_screensaver_active (overlay->dbus_compat, FALSE);
-  ha_layer_overlay_hide (overlay);
+  else
+    ha_layer_overlay_dismiss_standby_animated (overlay);
 }
 
 static void
@@ -506,12 +940,13 @@ on_sleep_clicked (GtkButton *button, HaLayerOverlay *overlay)
   (void) button;
   if (overlay->dbus_compat != NULL)
     ha_dbus_compat_lock (overlay->dbus_compat);
+  else
+    ha_layer_overlay_show_standby_animated (overlay);
   ha_agent_client_post_path_async (G_OBJECT (overlay->window),
                                    "/display/off",
                                    overlay->cancellable,
                                    on_agent_done,
                                    NULL);
-  ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_STANDBY);
 }
 
 static void
@@ -1319,7 +1754,7 @@ build_controls_page (HaLayerOverlay *overlay)
   gtk_widget_add_css_class (bright_card, "hv-cc-bright-card");
   gtk_image_set_pixel_size (GTK_IMAGE (bright_ic), 18);
   gtk_widget_add_css_class (bright_ic, "hv-cc-tile-icon");
-  overlay->brightness_scale = GTK_SCALE (gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 5, 100, 1));
+  overlay->brightness_scale = GTK_SCALE (gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 1, 100, 1));
   gtk_widget_set_hexpand (GTK_WIDGET (overlay->brightness_scale), TRUE);
   gtk_widget_add_css_class (GTK_WIDGET (overlay->brightness_scale), "hv-cc-slider");
   overlay->brightness_value = GTK_LABEL (gtk_label_new ("75%"));
@@ -2266,17 +2701,13 @@ static GtkWidget *
 build_standby_mode (HaLayerOverlay *overlay)
 {
   gboolean zh = ha_i18n_language_is_zh ();
-  GtkWidget *root = gtk_overlay_new ();
+  HaStandbyVeil *veil = g_object_new (HA_TYPE_STANDBY_VEIL, NULL);
   GtkWidget *info_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
   GtkWidget *sep_lbl = gtk_label_new ("·");
   GtkGesture *tap = gtk_gesture_click_new ();
 
-  overlay->standby_root = root;
-  overlay->standby_bg = gtk_drawing_area_new ();
-  gtk_widget_set_hexpand (overlay->standby_bg, TRUE);
-  gtk_widget_set_vexpand (overlay->standby_bg, TRUE);
-  gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (overlay->standby_bg), on_standby_bg_draw, overlay, NULL);
-
+  veil->owner = overlay;
+  overlay->standby_root = GTK_WIDGET (veil);
   overlay->standby_layout = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
   overlay->standby_bedside_badge = GTK_LABEL (gtk_label_new (zh ? "夜间床头护眼" : "Bedside Night Mode"));
   gtk_widget_add_css_class (GTK_WIDGET (overlay->standby_bedside_badge), "hv-standby-bedside-badge");
@@ -2330,11 +2761,13 @@ build_standby_mode (HaLayerOverlay *overlay)
   gtk_box_append (GTK_BOX (overlay->standby_layout), GTK_WIDGET (overlay->standby_hint));
   apply_standby_style_classes (overlay);
 
-  gtk_overlay_set_child (GTK_OVERLAY (root), overlay->standby_bg);
-  gtk_overlay_add_overlay (GTK_OVERLAY (root), overlay->standby_layout);
+  veil->child = overlay->standby_layout;
+  gtk_widget_set_hexpand (GTK_WIDGET (veil), TRUE);
+  gtk_widget_set_vexpand (GTK_WIDGET (veil), TRUE);
+  gtk_widget_set_parent (overlay->standby_layout, GTK_WIDGET (veil));
   g_signal_connect (tap, "released", G_CALLBACK (on_standby_tap_wake), overlay);
-  gtk_widget_add_controller (root, GTK_EVENT_CONTROLLER (tap));
-  return root;
+  gtk_widget_add_controller (GTK_WIDGET (veil), GTK_EVENT_CONTROLLER (tap));
+  return GTK_WIDGET (veil);
 }
 
 static void
@@ -2599,10 +3032,24 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
   if (mode == HA_OVERLAY_MODE_STANDBY) {
     if (sheet != NULL)
       overlay_sheet_stop (sheet);
+    if (overlay->standby_root != NULL) {
+      HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
+      standby_veil_stop (veil, FALSE);
+      veil->dismissing = FALSE;
+      ha_presence_veil_snap (&veil->state, 1.0);
+    }
+    gtk_widget_remove_css_class (overlay->backdrop, "ha-overlay-backdrop");
     apply_standby_style_classes (overlay);
     gtk_stack_set_visible_child_name (overlay->mode_stack, "standby");
-    gtk_widget_queue_draw (overlay->standby_bg);
+    gtk_widget_queue_draw (overlay->standby_root);
   } else {
+    if (overlay->standby_root != NULL) {
+      HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
+      standby_veil_stop (veil, FALSE);
+      veil->dismissing = FALSE;
+      ha_presence_veil_snap (&veil->state, 0.0);
+    }
+    gtk_widget_add_css_class (overlay->backdrop, "ha-overlay-backdrop");
     gtk_stack_set_visible_child_name (overlay->mode_stack, "sheet");
 
     if (overlay->sheet_box != NULL) {
@@ -2938,6 +3385,14 @@ ha_layer_overlay_hide (HaLayerOverlay *overlay)
     sheet->dismissing = FALSE;
     sheet->offset_y = 0.0;
   }
+  if (overlay->standby_root != NULL) {
+    HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
+    standby_veil_stop (veil, FALSE);
+    veil->dismissing = FALSE;
+    ha_presence_veil_snap (&veil->state, 0.0);
+  }
+  if (overlay->backdrop != NULL)
+    gtk_widget_add_css_class (overlay->backdrop, "ha-overlay-backdrop");
   overlay->mode = HA_OVERLAY_MODE_NONE;
   overlay->voice_auto_opened = FALSE;
   g_clear_pointer (&overlay->active_device_id, g_free);
@@ -2955,29 +3410,48 @@ ha_layer_overlay_update_clock (HaLayerOverlay *overlay,
                                const char     *time_text,
                                const char     *date_text)
 {
+  gboolean standby_changed = FALSE;
+
   if (overlay == NULL)
     return;
   if (time_text != NULL) {
-    if (overlay->cc_clock_label != NULL)
+    if (overlay->cc_clock_label != NULL &&
+        g_strcmp0 (gtk_label_get_text (overlay->cc_clock_label), time_text) != 0)
       gtk_label_set_text (overlay->cc_clock_label, time_text);
-    if (overlay->standby_clock != NULL)
+    if (overlay->standby_clock != NULL &&
+        g_strcmp0 (gtk_label_get_text (overlay->standby_clock), time_text) != 0) {
       gtk_label_set_text (overlay->standby_clock, time_text);
+      standby_changed = TRUE;
+    }
     if (overlay->standby_stack_hh != NULL && overlay->standby_stack_mm != NULL) {
       g_auto (GStrv) parts = g_strsplit (time_text, ":", 2);
       if (parts != NULL && parts[0] != NULL) {
-        gtk_label_set_text (overlay->standby_stack_hh, parts[0]);
-        gtk_label_set_text (overlay->standby_stack_mm, parts[1] != NULL ? parts[1] : "");
+        const char *mm = parts[1] != NULL ? parts[1] : "";
+        if (g_strcmp0 (gtk_label_get_text (overlay->standby_stack_hh), parts[0]) != 0 ||
+            g_strcmp0 (gtk_label_get_text (overlay->standby_stack_mm), mm) != 0) {
+          gtk_label_set_text (overlay->standby_stack_hh, parts[0]);
+          gtk_label_set_text (overlay->standby_stack_mm, mm);
+          standby_changed = TRUE;
+        }
       }
     }
   }
-  if (overlay->standby_analog != NULL && gtk_widget_get_visible (overlay->standby_analog))
+  if (overlay->standby_analog != NULL && gtk_widget_get_visible (overlay->standby_analog)) {
     ha_analog_clock_tick (overlay->standby_analog);
-  if (date_text != NULL) {
-    if (overlay->cc_date_label != NULL)
-      gtk_label_set_text (overlay->cc_date_label, date_text);
-    if (overlay->standby_date != NULL)
-      gtk_label_set_text (overlay->standby_date, date_text);
+    standby_changed = TRUE;
   }
+  if (date_text != NULL) {
+    if (overlay->cc_date_label != NULL &&
+        g_strcmp0 (gtk_label_get_text (overlay->cc_date_label), date_text) != 0)
+      gtk_label_set_text (overlay->cc_date_label, date_text);
+    if (overlay->standby_date != NULL &&
+        g_strcmp0 (gtk_label_get_text (overlay->standby_date), date_text) != 0) {
+      gtk_label_set_text (overlay->standby_date, date_text);
+      standby_changed = TRUE;
+    }
+  }
+  if (standby_changed && GTK_IS_WIDGET (overlay->standby_root))
+    g_clear_object (&HA_STANDBY_VEIL (overlay->standby_root)->content_cache);
 }
 
 void
@@ -2986,17 +3460,29 @@ ha_layer_overlay_update_standby_info (HaLayerOverlay *overlay,
                                       const char     *room_summary,
                                       gboolean        ha_live)
 {
+  gboolean changed = FALSE;
+
   if (overlay == NULL)
     return;
-  if (weather_summary != NULL && overlay->standby_weather != NULL)
+  if (weather_summary != NULL && overlay->standby_weather != NULL &&
+      g_strcmp0 (gtk_label_get_text (overlay->standby_weather), weather_summary) != 0) {
     gtk_label_set_text (overlay->standby_weather, weather_summary);
-  if (room_summary != NULL && overlay->standby_room != NULL)
+    changed = TRUE;
+  }
+  if (room_summary != NULL && overlay->standby_room != NULL &&
+      g_strcmp0 (gtk_label_get_text (overlay->standby_room), room_summary) != 0) {
     gtk_label_set_text (overlay->standby_room, room_summary);
+    changed = TRUE;
+  }
   if (overlay->standby_dot != NULL) {
-    if (ha_live)
+    gboolean was_conn = gtk_widget_has_css_class (overlay->standby_dot, "connected");
+    if (ha_live && !was_conn) {
       gtk_widget_add_css_class (overlay->standby_dot, "connected");
-    else
+      changed = TRUE;
+    } else if (!ha_live && was_conn) {
       gtk_widget_remove_css_class (overlay->standby_dot, "connected");
+      changed = TRUE;
+    }
   }
   if (overlay->cc_ha_dot != NULL) {
     if (ha_live)
@@ -3004,6 +3490,8 @@ ha_layer_overlay_update_standby_info (HaLayerOverlay *overlay,
     else
       gtk_widget_remove_css_class (overlay->cc_ha_dot, "connected");
   }
+  if (changed && GTK_IS_WIDGET (overlay->standby_root))
+    g_clear_object (&HA_STANDBY_VEIL (overlay->standby_root)->content_cache);
 }
 
 void
@@ -3069,14 +3557,125 @@ ha_layer_overlay_set_standby_bedside (HaLayerOverlay *overlay, gboolean bedside)
   overlay->standby_bedside = bedside;
   if (overlay->standby_layout != NULL)
     apply_standby_style_classes (overlay);
-  if (GTK_IS_WIDGET (overlay->standby_bg))
-    gtk_widget_queue_draw (overlay->standby_bg);
+  if (GTK_IS_WIDGET (overlay->standby_root)) {
+    HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
+    g_clear_object (&veil->bg_cache);
+    g_clear_object (&veil->content_cache);
+    gtk_widget_queue_draw (overlay->standby_root);
+  }
 }
 
 gboolean
 ha_layer_overlay_get_standby_bedside (const HaLayerOverlay *overlay)
 {
   return overlay != NULL && overlay->standby_bedside;
+}
+
+void
+ha_layer_overlay_show_standby_animated (HaLayerOverlay *overlay)
+{
+  HaOverlaySheet *sheet;
+  HaStandbyVeil *veil;
+  g_return_if_fail (overlay != NULL);
+
+  sheet = overlay->sheet_holder != NULL ? HA_OVERLAY_SHEET (overlay->sheet_holder) : NULL;
+  if (sheet != NULL)
+    overlay_sheet_stop (sheet);
+
+  veil = overlay->standby_root != NULL ? HA_STANDBY_VEIL (overlay->standby_root) : NULL;
+  overlay->mode = HA_OVERLAY_MODE_STANDBY;
+  overlay->voice_auto_opened = FALSE;
+  g_clear_pointer (&overlay->active_device_id, g_free);
+  sync_voice_timer (overlay);
+
+  if (overlay->backdrop != NULL)
+    gtk_widget_remove_css_class (overlay->backdrop, "ha-overlay-backdrop");
+  apply_standby_style_classes (overlay);
+  gtk_stack_set_visible_child_name (overlay->mode_stack, "standby");
+
+  if (veil != NULL) {
+    ha_presence_veil_set_reduced_motion (&veil->state, overlay->reduced_motion);
+    veil->dismissing = FALSE;
+    ha_presence_veil_start_enter (&veil->state);
+  }
+
+  if (overlay->windowed)
+    gtk_widget_set_visible (overlay->backdrop, TRUE);
+  else
+    gtk_window_present (overlay->window);
+
+  if (veil != NULL)
+    standby_veil_kick (veil);
+}
+
+void
+ha_layer_overlay_dismiss_standby_animated (HaLayerOverlay *overlay)
+{
+  HaStandbyVeil *veil;
+  g_return_if_fail (overlay != NULL);
+
+  veil = overlay->standby_root != NULL ? HA_STANDBY_VEIL (overlay->standby_root) : NULL;
+  if (overlay->mode != HA_OVERLAY_MODE_STANDBY) {
+    if (veil != NULL && veil->dismissing)
+      return;
+    return;
+  }
+
+  overlay->mode = HA_OVERLAY_MODE_NONE;
+  if (veil == NULL) {
+    ha_layer_overlay_hide (overlay);
+    return;
+  }
+
+  if (overlay->backdrop != NULL)
+    gtk_widget_remove_css_class (overlay->backdrop, "ha-overlay-backdrop");
+  ha_presence_veil_set_reduced_motion (&veil->state, overlay->reduced_motion);
+  veil->dismissing = TRUE;
+  ha_presence_veil_start_exit (&veil->state);
+  standby_veil_kick (veil);
+}
+
+void
+ha_layer_overlay_set_presence_zone (HaLayerOverlay *overlay, HaPresenceZone zone)
+{
+  HaStandbyVeil *veil;
+  gboolean trigger_pulse;
+
+  g_return_if_fail (overlay != NULL);
+  trigger_pulse = (overlay->mode == HA_OVERLAY_MODE_STANDBY &&
+                   overlay->presence_zone != HA_PRESENCE_ZONE_FAR &&
+                   zone == HA_PRESENCE_ZONE_FAR);
+  overlay->presence_zone = zone;
+
+  if (overlay->standby_root == NULL)
+    return;
+  veil = HA_STANDBY_VEIL (overlay->standby_root);
+  veil->zone = zone;
+  ha_presence_veil_set_zone (&veil->state, zone, trigger_pulse);
+  if (overlay->mode == HA_OVERLAY_MODE_STANDBY && ha_presence_veil_is_active (&veil->state))
+    standby_veil_kick (veil);
+}
+
+void
+ha_layer_overlay_set_reduced_motion (HaLayerOverlay *overlay, gboolean reduced_motion)
+{
+  g_return_if_fail (overlay != NULL);
+  overlay->reduced_motion = !!reduced_motion;
+  if (overlay->standby_root != NULL) {
+    HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
+    ha_presence_veil_set_reduced_motion (&veil->state, overlay->reduced_motion);
+    gtk_widget_queue_draw (overlay->standby_root);
+  }
+}
+
+void
+ha_layer_overlay_set_motion_callback (HaLayerOverlay *overlay,
+                                      void          (*callback) (gboolean active, gpointer user_data),
+                                      gpointer        user_data)
+{
+  g_return_if_fail (overlay != NULL);
+  overlay->motion_cb = callback;
+  overlay->motion_user_data = user_data;
 }
 
 void

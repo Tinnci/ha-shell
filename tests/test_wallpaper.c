@@ -58,6 +58,8 @@ test_prefs_roundtrip (void)
   ha_wallpaper_set_night_glass (a, TRUE);
   ha_wallpaper_set_bedside_night_dim (a, FALSE);
   ha_wallpaper_set_high_contrast_care (a, TRUE);
+  g_assert_false (ha_wallpaper_get_reduced_motion (b));
+  ha_wallpaper_set_reduced_motion (a, TRUE);
   g_assert_true (ha_wallpaper_set_standby_style_id (a, "editorial"));
   g_assert_true (ha_wallpaper_set_standby_style_id (a, "analog-fade"));
   g_assert_cmpint (ha_wallpaper_get_standby_style (a), ==, HA_STANDBY_STYLE_ANALOG_FADE);
@@ -91,6 +93,7 @@ test_prefs_roundtrip (void)
   g_assert_true (ha_wallpaper_get_night_glass (b));
   g_assert_false (ha_wallpaper_get_bedside_night_dim (b));
   g_assert_true (ha_wallpaper_get_high_contrast_care (b));
+  g_assert_true (ha_wallpaper_get_reduced_motion (b));
   g_assert_cmpstr (ha_wallpaper_get_standby_style_id (b), ==, "digital-stacked");
   g_assert_cmpstr (ha_wallpaper_get_bento_layout_id (b), ==, "calendar");
   g_assert_cmpint (ha_wallpaper_get_bento_layout (b), ==, HA_BENTO_LAYOUT_CALENDAR);

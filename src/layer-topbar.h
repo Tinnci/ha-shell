@@ -46,3 +46,6 @@ void ha_layer_topbar_update_running_apps (HaLayerTopbar *topbar,
 
 void ha_layer_topbar_set_light_surface (HaLayerTopbar *topbar,
                                         gboolean       light);
+
+void ha_layer_topbar_set_dusk_cue (HaLayerTopbar *topbar,
+                                   gboolean       active);

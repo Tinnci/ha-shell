@@ -1560,3 +1560,15 @@ progressbar.hv-cal-progress progress {
 .hv-edit-top-bar .hv-face-dot.active {
   background: #ffffff;
 }
+
+.hv-dusk-bar {
+  min-height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 196, 120, 0.0) 0%, rgba(255, 206, 138, 0.92) 50%, rgba(255, 196, 120, 0.0) 100%);
+  opacity: 0.0;
+  transition: opacity 450ms ease;
+}
+
+.hv-dusk-bar.hv-dusk-active {
+  opacity: 0.72;
+}

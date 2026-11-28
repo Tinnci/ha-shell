@@ -40,6 +40,7 @@ core_sources = [
   'core/ha-glass-optics.c',
   'core/ha-i18n.c',
   'core/ha-lockscreen-clock.c',
+  'core/ha-presence-motion.c',
   'core/ha-spring.c',
   'core/ha-status-model.c',
   'core/ha-status-source.c',
@@ -125,6 +126,13 @@ test_spring = executable(
 )
 test('spring', test_spring)
 
+test_presence_motion = executable(
+  'test-presence-motion',
+  'tests/test_presence_motion.c',
+  dependencies: [ha_core_dep],
+)
+test('presence-motion', test_presence_motion)
+
 test_type_scale = executable(
   'test-type-scale',
   'tests/test_type_scale.c',
@@ -143,7 +151,7 @@ test_dbus_compat = executable(
   'test-dbus-compat',
   ['tests/test_dbus_compat.c', 'src/dbus-compat.c'],
   include_directories: include_directories('src'),
-  dependencies: [glib_dep, gio_dep],
+  dependencies: [glib_dep, gio_dep, math_dep],
 )
 test('dbus-compat', test_dbus_compat)
 

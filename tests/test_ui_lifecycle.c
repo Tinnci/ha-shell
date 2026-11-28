@@ -185,6 +185,23 @@ on_activate_test (GApplication *gapp, gpointer user_data)
 
     ha_layer_overlay_hide (ov);
     pump_events_ms (80);
+
+    /* Animated StandBy choreography + FAR presence lift + Reduced Motion */
+    ha_layer_overlay_show_standby_animated (ov);
+    pump_events_ms (80);
+    g_assert_cmpint (ha_layer_overlay_get_mode (ov), ==, HA_OVERLAY_MODE_STANDBY);
+    ha_layer_overlay_set_presence_zone (ov, HA_PRESENCE_ZONE_FAR);
+    pump_events_ms (80);
+    ha_layer_overlay_dismiss_standby_animated (ov);
+    pump_events_ms (480);
+    g_assert_cmpint (ha_layer_overlay_get_mode (ov), ==, HA_OVERLAY_MODE_NONE);
+
+    ha_layer_overlay_set_reduced_motion (ov, TRUE);
+    ha_layer_overlay_show_standby_animated (ov);
+    pump_events_ms (220);
+    ha_layer_overlay_dismiss_standby_animated (ov);
+    pump_events_ms (220);
+
     gtk_window_destroy (host);
     ha_layer_overlay_free (ov);
   }

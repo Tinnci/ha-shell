@@ -25,6 +25,7 @@ struct _HaWallpaper {
   gboolean night_glass;
   gboolean bedside_night_dim;
   gboolean high_contrast_care;
+  gboolean reduced_motion;
   int photo_rotate_s;
   int standby_timeout_s;
   GPtrArray *pinned_apps;
@@ -505,6 +506,7 @@ ha_wallpaper_new (int width, int height)
   wp->night_glass = FALSE;
   wp->bedside_night_dim = TRUE;
   wp->high_contrast_care = FALSE;
+  wp->reduced_motion = FALSE;
   wp->photo_rotate_s = 300;
   wp->standby_timeout_s = 300;
   wp->pinned_apps = g_ptr_array_new_with_free_func (g_free);
@@ -685,6 +687,23 @@ ha_wallpaper_set_high_contrast_care (HaWallpaper *wp, gboolean enabled)
     return;
   wp->high_contrast_care = enabled;
   wp->generation++;
+  notify_listeners (wp);
+}
+
+gboolean
+ha_wallpaper_get_reduced_motion (const HaWallpaper *wp)
+{
+  return wp != NULL && wp->reduced_motion;
+}
+
+void
+ha_wallpaper_set_reduced_motion (HaWallpaper *wp, gboolean enabled)
+{
+  g_return_if_fail (wp != NULL);
+  enabled = !!enabled;
+  if (wp->reduced_motion == enabled)
+    return;
+  wp->reduced_motion = enabled;
   notify_listeners (wp);
 }
 
@@ -1087,6 +1106,8 @@ ha_wallpaper_load_prefs_from (HaWallpaper *wp, const char *path)
     wp->bedside_night_dim = json_object_get_boolean_member (obj, "bedside_night_dim");
   if (json_object_has_member (obj, "high_contrast_care"))
     wp->high_contrast_care = json_object_get_boolean_member (obj, "high_contrast_care");
+  if (json_object_has_member (obj, "reduced_motion"))
+    wp->reduced_motion = json_object_get_boolean_member (obj, "reduced_motion");
   if (json_object_has_member (obj, "photo_path")) {
     const char *p = json_object_get_string_member (obj, "photo_path");
     g_free (wp->photo_path);
@@ -1157,6 +1178,8 @@ ha_wallpaper_save_prefs_to (const HaWallpaper *wp, const char *path)
   json_builder_add_boolean_value (b, wp->bedside_night_dim);
   json_builder_set_member_name (b, "high_contrast_care");
   json_builder_add_boolean_value (b, wp->high_contrast_care);
+  json_builder_set_member_name (b, "reduced_motion");
+  json_builder_add_boolean_value (b, wp->reduced_motion);
   json_builder_set_member_name (b, "standby_style");
   json_builder_add_string_value (b, ha_wallpaper_get_standby_style_id (wp));
   json_builder_set_member_name (b, "bento_layout");

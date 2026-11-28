@@ -63,6 +63,9 @@ gboolean ha_wallpaper_is_bedside_hours (int hour);
 gboolean ha_wallpaper_get_high_contrast_care (const HaWallpaper *wp);
 void ha_wallpaper_set_high_contrast_care (HaWallpaper *wp, gboolean enabled);
 
+gboolean ha_wallpaper_get_reduced_motion (const HaWallpaper *wp);
+void ha_wallpaper_set_reduced_motion (HaWallpaper *wp, gboolean enabled);
+
 HaStandbyStyle ha_wallpaper_get_standby_style (const HaWallpaper *wp);
 const char *ha_wallpaper_get_standby_style_id (const HaWallpaper *wp);
 void ha_wallpaper_set_standby_style (HaWallpaper *wp, HaStandbyStyle style);
