@@ -8,55 +8,154 @@ typedef struct {
   double red;
   double green;
   double blue;
-  double alpha;
-} MotionColor;
+} MotionRGB;
 
-static double
-phase_ms (gint64 now_ms,
-          gint64 duration_ms)
-{
-  if (duration_ms <= 0)
-    return 0.0;
-  return (double) (now_ms % duration_ms) / (double) duration_ms;
-}
+typedef struct {
+  MotionRGB primary;
+  MotionRGB secondary;
+  MotionRGB tertiary;
+} VoicePalette;
 
-static double
-triangle_wave (double phase)
+static VoicePalette
+palette_for_profile (HaVoiceMotionProfile profile)
 {
-  while (phase < 0.0)
-    phase += 1.0;
-  while (phase >= 1.0)
-    phase -= 1.0;
-  return phase < 0.5 ? phase * 2.0 : (1.0 - phase) * 2.0;
+  switch (profile) {
+  case HA_VOICE_MOTION_LISTENING:
+    return (VoicePalette) {
+      .primary   = { 0.20, 0.88, 1.00 },
+      .secondary = { 0.24, 0.95, 0.74 },
+      .tertiary  = { 0.34, 0.62, 1.00 },
+    };
+  case HA_VOICE_MOTION_STT:
+    return (VoicePalette) {
+      .primary   = { 0.44, 0.52, 1.00 },
+      .secondary = { 0.66, 0.44, 1.00 },
+      .tertiary  = { 0.28, 0.82, 0.98 },
+    };
+  case HA_VOICE_MOTION_THINKING:
+    return (VoicePalette) {
+      .primary   = { 0.62, 0.42, 1.00 },
+      .secondary = { 0.98, 0.40, 0.72 },
+      .tertiary  = { 0.32, 0.68, 1.00 },
+    };
+  case HA_VOICE_MOTION_SPEAKING:
+    return (VoicePalette) {
+      .primary   = { 0.32, 0.84, 1.00 },
+      .secondary = { 0.64, 0.44, 1.00 },
+      .tertiary  = { 1.00, 0.46, 0.72 },
+    };
+  case HA_VOICE_MOTION_PAUSED:
+    return (VoicePalette) {
+      .primary   = { 1.00, 0.72, 0.30 },
+      .secondary = { 1.00, 0.54, 0.36 },
+      .tertiary  = { 1.00, 0.86, 0.56 },
+    };
+  case HA_VOICE_MOTION_RESUME:
+    return (VoicePalette) {
+      .primary   = { 0.28, 0.88, 0.78 },
+      .secondary = { 0.38, 0.76, 1.00 },
+      .tertiary  = { 0.56, 0.96, 0.84 },
+    };
+  case HA_VOICE_MOTION_ERROR:
+    return (VoicePalette) {
+      .primary   = { 1.00, 0.36, 0.44 },
+      .secondary = { 1.00, 0.52, 0.36 },
+      .tertiary  = { 0.96, 0.32, 0.62 },
+    };
+  case HA_VOICE_MOTION_IDLE:
+  default:
+    return (VoicePalette) {
+      .primary   = { 0.36, 0.72, 1.00 },
+      .secondary = { 0.54, 0.46, 0.98 },
+      .tertiary  = { 0.30, 0.88, 0.92 },
+    };
+  }
 }
 
 static void
-set_source_color (cairo_t           *cr,
-                  const MotionColor *color)
+paint_plasma_petal (cairo_t         *cr,
+                    double           px,
+                    double           py,
+                    double           pr,
+                    const MotionRGB *rgb,
+                    double           alpha)
 {
-  cairo_set_source_rgba (cr, color->red, color->green, color->blue, color->alpha);
+  cairo_pattern_t *pat = cairo_pattern_create_radial (px, py, 0.0, px, py, pr);
+  cairo_pattern_add_color_stop_rgba (pat, 0.0, rgb->red, rgb->green, rgb->blue, alpha);
+  cairo_pattern_add_color_stop_rgba (pat, 0.55, rgb->red, rgb->green, rgb->blue, alpha * 0.42);
+  cairo_pattern_add_color_stop_rgba (pat, 1.0, rgb->red, rgb->green, rgb->blue, 0.0);
+  cairo_set_source (cr, pat);
+  cairo_arc (cr, px, py, pr, 0.0, 2.0 * HA_PI);
+  cairo_fill (cr);
+  cairo_pattern_destroy (pat);
 }
 
 static void
-rounded_rect (cairo_t *cr,
-              double   x,
-              double   y,
-              double   width,
-              double   height,
-              double   radius)
+draw_wave_ribbon (cairo_t         *cr,
+                  double           cx,
+                  double           cy,
+                  double           r_orb,
+                  double           t,
+                  double           level,
+                  double           freq,
+                  double           speed,
+                  double           amp_scale,
+                  const MotionRGB *rgb,
+                  double           alpha,
+                  double           line_width)
 {
-  double right = x + width;
-  double bottom = y + height;
+  enum { STEPS = 44 };
+  double span = r_orb * 0.88;
+  double amp = r_orb * (0.10 + level * 0.36) * amp_scale;
+  double pts_x[STEPS + 1];
+  double pts_y[STEPS + 1];
 
-  if (width <= 0 || height <= 0)
-    return;
+  for (int i = 0; i <= STEPS; i++) {
+    double u = (double) i / (double) STEPS;
+    double x = (cx - span) + u * (span * 2.0);
+    double env = sin (HA_PI * u);
+    double hann = env * env;
+    double y = cy + sin (u * freq * HA_PI + t * speed) * amp * hann;
+    pts_x[i] = x;
+    pts_y[i] = y;
+  }
 
-  radius = MIN (radius, MIN (width, height) / 2.0);
   cairo_new_sub_path (cr);
-  cairo_arc (cr, right - radius, y + radius, radius, -HA_PI / 2.0, 0);
-  cairo_arc (cr, right - radius, bottom - radius, radius, 0, HA_PI / 2.0);
-  cairo_arc (cr, x + radius, bottom - radius, radius, HA_PI / 2.0, HA_PI);
-  cairo_arc (cr, x + radius, y + radius, radius, HA_PI, HA_PI * 1.5);
+  cairo_move_to (cr, pts_x[0], pts_y[0]);
+  for (int i = 0; i < STEPS; i++) {
+    double mx = (pts_x[i] + pts_x[i + 1]) * 0.5;
+    double my = (pts_y[i] + pts_y[i + 1]) * 0.5;
+    cairo_curve_to (cr,
+                    (pts_x[i] + mx) * 0.5, (pts_y[i] + my) * 0.5,
+                    (mx + pts_x[i + 1]) * 0.5, (my + pts_y[i + 1]) * 0.5,
+                    pts_x[i + 1], pts_y[i + 1]);
+  }
+
+  cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
+  cairo_set_line_join (cr, CAIRO_LINE_JOIN_ROUND);
+  cairo_set_source_rgba (cr, rgb->red, rgb->green, rgb->blue, alpha * 0.34);
+  cairo_set_line_width (cr, line_width + 4.5);
+  cairo_stroke_preserve (cr);
+
+  cairo_set_source_rgba (cr,
+                         MIN (1.0, rgb->red + 0.32),
+                         MIN (1.0, rgb->green + 0.32),
+                         MIN (1.0, rgb->blue + 0.32),
+                         alpha);
+  cairo_set_line_width (cr, line_width);
+  cairo_stroke (cr);
+}
+
+static void
+draw_starlight_core (cairo_t *cr, double cx, double cy, double r_core)
+{
+  double pinch = r_core * 0.24;
+  cairo_new_sub_path (cr);
+  cairo_move_to (cr, cx, cy - r_core);
+  cairo_curve_to (cr, cx + pinch, cy - pinch, cx + pinch, cy - pinch, cx + r_core, cy);
+  cairo_curve_to (cr, cx + pinch, cy + pinch, cx + pinch, cy + pinch, cx, cy + r_core);
+  cairo_curve_to (cr, cx - pinch, cy + pinch, cx - pinch, cy + pinch, cx - r_core, cy);
+  cairo_curve_to (cr, cx - pinch, cy - pinch, cx - pinch, cy - pinch, cx, cy - r_core);
   cairo_close_path (cr);
 }
 
@@ -202,70 +301,201 @@ ha_voice_motion_render (cairo_t              *cr,
                         HaVoiceMotionProfile  profile,
                         gint64                now_us)
 {
-  double cx = width / 2.0, cy = height / 2.0;
-  double radius = MIN (160.0, MIN (width * 0.28, height * 0.32));
-  double phase = phase_ms (now_us / 1000, 2200);
-  double pulse = triangle_wave (phase);
-  MotionColor color = {0.28, 0.85, 0.85, 1.0};
-  gboolean measured_phase = profile == HA_VOICE_MOTION_LISTENING || profile == HA_VOICE_MOTION_SPEAKING;
+  double cx = width * 0.5;
+  double cy = height * 0.5;
+  double t = (double) MAX (0, now_us) / 1000000.0;
+  VoicePalette pal = palette_for_profile (profile);
+  gboolean measured_phase = profile == HA_VOICE_MOTION_LISTENING ||
+                            profile == HA_VOICE_MOTION_SPEAKING;
+  gboolean anim = ha_voice_motion_profile_animates (profile);
+  double breath = anim ? 0.5 + 0.5 * sin (t * 2.4) : 0.35;
+  double level = 0.0;
+  double base_r, r_orb;
 
-  if (cr == NULL || width < 1 || height < 1)
+  if (cr == NULL || width < 4 || height < 4)
     return;
 
-  if (profile == HA_VOICE_MOTION_THINKING || profile == HA_VOICE_MOTION_STT)
-    color = (MotionColor) {0.62, 0.56, 1.0, 1.0};
-  else if (profile == HA_VOICE_MOTION_ERROR || profile == HA_VOICE_MOTION_PAUSED)
-    color = (MotionColor) {1.0, 0.64, 0.38, 1.0};
-  else if (profile == HA_VOICE_MOTION_SPEAKING)
-    color = (MotionColor) {0.40, 0.85, 0.62, 1.0};
+  if (measured_phase) {
+    const char *filename = profile == HA_VOICE_MOTION_LISTENING
+      ? "kukui-capture-level"
+      : "kukui-playback-level";
+    g_autofree char *path = g_build_filename (g_get_user_runtime_dir (), filename, NULL);
+    double rms = ha_voice_motion_read_level (path, now_us);
+    if (rms > 0.0)
+      level = CLAMP ((20.0 * log10 (rms) + 56.0) / 46.0, 0.08, 1.0);
+    else
+      level = 0.24 + 0.14 * sin (t * 3.4) * sin (t * 1.7 + 0.8);
+  } else if (profile == HA_VOICE_MOTION_RESUME) {
+    level = 0.28 + 0.12 * sin (t * 3.0);
+  } else if (profile == HA_VOICE_MOTION_THINKING || profile == HA_VOICE_MOTION_STT) {
+    level = 0.32 + 0.16 * breath;
+  }
 
-  cairo_pattern_t *glow = cairo_pattern_create_radial (cx, cy, 0, cx, cy, radius * 1.75);
-  cairo_pattern_add_color_stop_rgba (glow, 0.0, color.red, color.green, color.blue, 0.14 + pulse * 0.06);
-  cairo_pattern_add_color_stop_rgba (glow, 1.0, color.red, color.green, color.blue, 0.0);
-  cairo_set_source (cr, glow);
-  cairo_arc (cr, cx, cy, radius * 1.75, 0, HA_PI * 2);
-  cairo_fill (cr);
-  cairo_pattern_destroy (glow);
+  base_r = MIN (width, height) * 0.30;
+  r_orb = base_r * (1.0 + breath * 0.035 + level * 0.065);
 
-  for (guint ring = 0; ring < 3; ring++) {
-    cairo_arc (cr, cx, cy, radius * (0.86 + ring * 0.19 + pulse * 0.04), 0, HA_PI * 2);
-    cairo_set_source_rgba (cr, color.red, color.green, color.blue, 0.36 / (ring + 1));
-    cairo_set_line_width (cr, ring == 0 ? 2.0 : 1.0);
+  /* 1. Ambient backlight bloom (clamped strictly inside canvas so halo fades to 0 before bounds) */
+  {
+    double halo_r = MIN (r_orb * 1.95, MIN (width, height) * 0.485);
+    cairo_pattern_t *halo = cairo_pattern_create_radial (cx, cy, r_orb * 0.25, cx, cy, halo_r);
+    cairo_pattern_add_color_stop_rgba (halo, 0.0,
+                                       pal.primary.red, pal.primary.green, pal.primary.blue,
+                                       0.34 + level * 0.16);
+    cairo_pattern_add_color_stop_rgba (halo, 0.45,
+                                       pal.secondary.red, pal.secondary.green, pal.secondary.blue,
+                                       0.16 + level * 0.08);
+    cairo_pattern_add_color_stop_rgba (halo, 1.0,
+                                       pal.secondary.red, pal.secondary.green, pal.secondary.blue,
+                                       0.0);
+    cairo_set_source (cr, halo);
+    cairo_arc (cr, cx, cy, halo_r, 0.0, 2.0 * HA_PI);
+    cairo_fill (cr);
+    cairo_pattern_destroy (halo);
+  }
+
+  /* 2. Outer concentric meniscus echo ring */
+  {
+    double echo_r = r_orb * (1.16 + breath * 0.04 + level * 0.12);
+    cairo_arc (cr, cx, cy, echo_r, 0.0, 2.0 * HA_PI);
+    cairo_set_source_rgba (cr, pal.primary.red, pal.primary.green, pal.primary.blue,
+                           0.14 + level * 0.18);
+    cairo_set_line_width (cr, 1.25);
     cairo_stroke (cr);
   }
 
-  if (measured_phase) {
-    const char *filename = profile == HA_VOICE_MOTION_LISTENING ? "kukui-capture-level" : "kukui-playback-level";
-    g_autofree char *path = g_build_filename (g_get_user_runtime_dir (), filename, NULL);
-    double rms = ha_voice_motion_read_level (path, now_us);
-    double level = rms > 0 ? CLAMP ((20 * log10 (rms) + 58) / 48, 0.0, 1.0) : 0.0;
-    double stride = MIN (12.0, radius * 1.6 / 21);
-    for (int i = 0; i < 21; i++) {
-      double envelope = sin (HA_PI * (i + 1) / 22.0);
-      double bar_height = 4 + radius * 1.2 * level * envelope * envelope;
-      rounded_rect (cr, cx + (i - 10) * stride - 2.5, cy - bar_height / 2, 5, bar_height, 2.5);
-      set_source_color (cr, &color);
-      cairo_fill (cr);
-    }
+  /* 3. Liquid Glass Orb Interior (clipped to sphere) */
+  cairo_save (cr);
+  cairo_arc (cr, cx, cy, r_orb, 0.0, 2.0 * HA_PI);
+  cairo_clip (cr);
+
+  {
+    cairo_pattern_t *base = cairo_pattern_create_radial (
+      cx - r_orb * 0.24, cy - r_orb * 0.28, r_orb * 0.08,
+      cx, cy, r_orb);
+    cairo_pattern_add_color_stop_rgba (base, 0.0, 0.11, 0.14, 0.24, 0.78);
+    cairo_pattern_add_color_stop_rgba (base, 0.68, 0.06, 0.08, 0.16, 0.88);
+    cairo_pattern_add_color_stop_rgba (base, 1.0,
+                                       pal.primary.red * 0.45 + 0.05,
+                                       pal.primary.green * 0.45 + 0.06,
+                                       pal.primary.blue * 0.55 + 0.12,
+                                       0.92);
+    cairo_set_source (cr, base);
+    cairo_paint (cr);
+    cairo_pattern_destroy (base);
+  }
+
+  cairo_save (cr);
+  cairo_set_operator (cr, CAIRO_OPERATOR_ADD);
+  {
+    double orbit = r_orb * (0.28 + level * 0.10);
+    double spin = anim ? t * 1.45 : 0.42;
+    paint_plasma_petal (cr,
+                        cx + cos (spin) * orbit,
+                        cy + sin (spin * 0.9) * orbit,
+                        r_orb * 0.74, &pal.primary, 0.46 + level * 0.14);
+    paint_plasma_petal (cr,
+                        cx + cos (spin + 2.15) * orbit * 1.05,
+                        cy + sin (spin * 1.1 + 2.15) * orbit,
+                        r_orb * 0.72, &pal.secondary, 0.42 + level * 0.12);
+    paint_plasma_petal (cr,
+                        cx + cos (-spin * 0.8 + 4.2) * orbit * 0.92,
+                        cy + sin (-spin * 0.8 + 4.2) * orbit,
+                        r_orb * 0.66, &pal.tertiary, 0.34 + level * 0.10);
+  }
+  cairo_restore (cr);
+
+  /* Inner phase-specific geometry */
+  if (profile == HA_VOICE_MOTION_LISTENING ||
+      profile == HA_VOICE_MOTION_SPEAKING ||
+      profile == HA_VOICE_MOTION_RESUME) {
+    draw_wave_ribbon (cr, cx, cy, r_orb, t, level, 3.0, 5.4, 1.00, &pal.primary, 0.92, 2.6);
+    draw_wave_ribbon (cr, cx, cy, r_orb, t + 0.7, level, 4.2, -4.1, 0.76, &pal.secondary, 0.74, 2.0);
+    draw_wave_ribbon (cr, cx, cy, r_orb, t + 1.4, level, 2.2, 3.1, 0.54, &pal.tertiary, 0.56, 1.5);
   } else if (profile == HA_VOICE_MOTION_THINKING || profile == HA_VOICE_MOTION_STT) {
-    for (guint dot = 0; dot < 3; dot++) {
-      double angle = (phase + dot / 3.0) * HA_PI * 2;
-      cairo_arc (cr, cx + cos (angle) * radius * 0.42, cy + sin (angle) * radius * 0.42, 7, 0, HA_PI * 2);
-      set_source_color (cr, &color);
-      cairo_fill (cr);
+    for (int arm = 0; arm < 2; arm++) {
+      double angle = t * (arm == 0 ? 2.1 : -1.55) + arm * HA_PI * 0.5;
+      double seg_r = r_orb * (arm == 0 ? 0.62 : 0.48);
+      const MotionRGB *rgb = arm == 0 ? &pal.primary : &pal.secondary;
+
+      cairo_save (cr);
+      cairo_translate (cr, cx, cy);
+      cairo_rotate (cr, angle);
+      cairo_scale (cr, 1.0, arm == 0 ? 0.62 : 0.74);
+      cairo_new_sub_path (cr);
+      cairo_arc (cr, 0.0, 0.0, seg_r, 0.0, HA_PI * 1.35);
+      cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
+      cairo_set_source_rgba (cr, rgb->red, rgb->green, rgb->blue, 0.32);
+      cairo_set_line_width (cr, 6.5);
+      cairo_stroke_preserve (cr);
+      cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.88);
+      cairo_set_line_width (cr, 2.2);
+      cairo_stroke (cr);
+      cairo_restore (cr);
     }
-  } else if (profile == HA_VOICE_MOTION_IDLE || profile == HA_VOICE_MOTION_RESUME) {
-    cairo_arc (cr, cx, cy, 8, 0, HA_PI * 2);
-    set_source_color (cr, &color);
+    paint_plasma_petal (cr, cx, cy, r_orb * 0.34, &pal.secondary, 0.62 + breath * 0.22);
+    cairo_arc (cr, cx, cy, r_orb * (0.10 + breath * 0.03), 0.0, 2.0 * HA_PI);
+    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.92);
     cairo_fill (cr);
-  } else {
-    cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
-    cairo_set_line_width (cr, 6);
-    cairo_move_to (cr, cx, cy - 20);
-    cairo_line_to (cr, cx, cy + 8);
-    set_source_color (cr, &color);
+  } else if (profile == HA_VOICE_MOTION_IDLE) {
+    cairo_arc (cr, cx, cy, r_orb * 0.56, 0.0, 2.0 * HA_PI);
+    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.16);
+    cairo_set_line_width (cr, 1.2);
     cairo_stroke (cr);
-    cairo_arc (cr, cx, cy + 24, 3, 0, HA_PI * 2);
+
+    paint_plasma_petal (cr, cx, cy, r_orb * 0.44, &pal.primary, 0.38);
+    draw_starlight_core (cr, cx, cy, r_orb * 0.25);
+    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.90);
     cairo_fill (cr);
+  } else if (profile == HA_VOICE_MOTION_PAUSED) {
+    paint_plasma_petal (cr, cx, cy, r_orb * 0.42, &pal.primary, 0.34);
+    cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_width (cr, 5.0);
+    cairo_set_source_rgba (cr, 1.0, 0.96, 0.88, 0.92);
+    cairo_move_to (cr, cx - r_orb * 0.13, cy - r_orb * 0.18);
+    cairo_line_to (cr, cx - r_orb * 0.13, cy + r_orb * 0.18);
+    cairo_move_to (cr, cx + r_orb * 0.13, cy - r_orb * 0.18);
+    cairo_line_to (cr, cx + r_orb * 0.13, cy + r_orb * 0.18);
+    cairo_stroke (cr);
+  } else {
+    /* HA_VOICE_MOTION_ERROR */
+    paint_plasma_petal (cr, cx, cy, r_orb * 0.44, &pal.primary, 0.40);
+    cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_width (cr, 5.0);
+    cairo_set_source_rgba (cr, 1.0, 0.94, 0.95, 0.94);
+    cairo_move_to (cr, cx, cy - r_orb * 0.22);
+    cairo_line_to (cr, cx, cy + r_orb * 0.08);
+    cairo_stroke (cr);
+    cairo_arc (cr, cx, cy + r_orb * 0.22, 2.8, 0.0, 2.0 * HA_PI);
+    cairo_fill (cr);
+  }
+
+  /* 4. Top-left specular glass meniscus crescent */
+  {
+    cairo_pattern_t *spec = cairo_pattern_create_linear (
+      cx - r_orb * 0.65, cy - r_orb * 0.95,
+      cx + r_orb * 0.20, cy + r_orb * 0.10);
+    cairo_pattern_add_color_stop_rgba (spec, 0.0, 1.0, 1.0, 1.0, 0.40);
+    cairo_pattern_add_color_stop_rgba (spec, 0.35, 1.0, 1.0, 1.0, 0.10);
+    cairo_pattern_add_color_stop_rgba (spec, 1.0, 1.0, 1.0, 1.0, 0.0);
+    cairo_set_source (cr, spec);
+    cairo_arc (cr, cx - r_orb * 0.08, cy - r_orb * 0.16, r_orb * 0.86, 0.0, 2.0 * HA_PI);
+    cairo_fill (cr);
+    cairo_pattern_destroy (spec);
+  }
+
+  cairo_restore (cr);
+
+  /* 5. Crisp Fresnel glass shell rim */
+  {
+    cairo_pattern_t *rim = cairo_pattern_create_linear (
+      cx - r_orb, cy - r_orb, cx + r_orb, cy + r_orb);
+    cairo_pattern_add_color_stop_rgba (rim, 0.0, 1.0, 1.0, 1.0, 0.56);
+    cairo_pattern_add_color_stop_rgba (rim, 0.45, pal.primary.red, pal.primary.green, pal.primary.blue, 0.26);
+    cairo_pattern_add_color_stop_rgba (rim, 1.0, 1.0, 1.0, 1.0, 0.30);
+    cairo_arc (cr, cx, cy, r_orb - 0.75, 0.0, 2.0 * HA_PI);
+    cairo_set_source (cr, rim);
+    cairo_set_line_width (cr, 1.5);
+    cairo_stroke (cr);
+    cairo_pattern_destroy (rim);
   }
 }

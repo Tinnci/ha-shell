@@ -15,6 +15,7 @@ layer_shell_dep = dependency('gtk4-layer-shell-0')
 gtk4_dep = dependency('gtk4', version: '>=4.12')
 adw_dep = dependency('libadwaita-1', version: '>=1.4')
 wayland_client_dep = dependency('wayland-client')
+epoxy_dep = dependency('epoxy')
 wayland_scanner = find_program('wayland-scanner')
 
 toplevel_xml = files('protocols/wlr-foreign-toplevel-management-unstable-v1.xml')
@@ -36,11 +37,14 @@ datadir = get_option('prefix') / get_option('datadir') / 'ha-shell'
 core_sources = [
   'core/ha-agent-client.c',
   'core/ha-dashboard-model.c',
+  'core/ha-glass-optics.c',
   'core/ha-i18n.c',
   'core/ha-lockscreen-clock.c',
+  'core/ha-spring.c',
   'core/ha-status-model.c',
   'core/ha-status-source.c',
   'core/ha-ticker-model.c',
+  'core/ha-type-scale.c',
   'core/ha-voice-activity.c',
   'core/ha-voice-motion.c',
 ]
@@ -64,10 +68,14 @@ shell_sources = [
   'src/layer-topbar.c',
   'src/layer-dashboard.c',
   'src/layer-overlay.c',
+  'src/motion-stage.c',
+  'src/perf-monitor.c',
   'src/dbus-compat.c',
   'src/wallpaper.c',
   'src/analog-clock.c',
+  'src/calendar-view.c',
   'src/glass-card.c',
+  'src/glass-gl.c',
   'src/glass-icon.c',
   'src/settings-view.c',
   'src/sys-status.c',
@@ -86,6 +94,7 @@ ha_shell_exe = executable(
     gtk4_dep,
     adw_dep,
     wayland_client_dep,
+    epoxy_dep,
     ha_core_dep,
   ],
   c_args: [
@@ -108,6 +117,27 @@ test_ha_core = executable(
   dependencies: [ha_core_dep],
 )
 test('ha-core', test_ha_core)
+
+test_spring = executable(
+  'test-spring',
+  'tests/test_spring.c',
+  dependencies: [ha_core_dep],
+)
+test('spring', test_spring)
+
+test_type_scale = executable(
+  'test-type-scale',
+  'tests/test_type_scale.c',
+  dependencies: [ha_core_dep],
+)
+test('type-scale', test_type_scale)
+
+test_glass_optics = executable(
+  'test-glass-optics',
+  'tests/test_glass_optics.c',
+  dependencies: [ha_core_dep],
+)
+test('glass-optics', test_glass_optics)
 
 test_dbus_compat = executable(
   'test-dbus-compat',
@@ -148,6 +178,46 @@ test_toplevel_manager = executable(
   dependencies: [gtk4_dep, wayland_client_dep],
 )
 test('toplevel-manager', test_toplevel_manager)
+
+test_ui_lifecycle = executable(
+  'test-ui-lifecycle',
+  [
+    'tests/test_ui_lifecycle.c',
+    'src/layer-dashboard.c',
+    'src/layer-overlay.c',
+    'src/settings-view.c',
+    'src/dbus-compat.c',
+    'src/sys-status.c',
+    'src/toplevel-manager.c',
+    'src/motion-stage.c',
+    'src/glass-card.c',
+    'src/glass-gl.c',
+    'src/glass-icon.c',
+    'src/analog-clock.c',
+    'src/calendar-view.c',
+    'src/wallpaper.c',
+    'src/perf-monitor.c',
+    toplevel_client_h,
+    toplevel_protocol_c,
+  ],
+  include_directories: include_directories('src', 'core'),
+  dependencies: [
+    layer_shell_dep,
+    gtk4_dep,
+    adw_dep,
+    wayland_client_dep,
+    epoxy_dep,
+    ha_core_dep,
+  ],
+)
+sh = find_program('sh')
+test(
+  'ui-lifecycle',
+  sh,
+  args: [files('tests/run-ui-lifecycle.sh'), test_ui_lifecycle, files('session/phoc.ini')],
+  depends: test_ui_lifecycle,
+  timeout: 60,
+)
 
 py3 = find_program('python3')
 test(

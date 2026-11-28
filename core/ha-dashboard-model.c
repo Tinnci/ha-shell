@@ -57,7 +57,7 @@ ha_dashboard_model_parse (const char *data, GError **error)
   if (!json_parser_load_from_data (parser, data, -1, error))
     return NULL;
   root = json_parser_get_root (parser);
-  if (!JSON_NODE_HOLDS_OBJECT (root))
+  if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root))
     goto invalid;
   object = json_node_get_object (root);
   if (g_strcmp0 (ha_dashboard_string (object, "schema"), "kukui.dashboard/1") != 0)
@@ -69,7 +69,7 @@ ha_dashboard_model_parse (const char *data, GError **error)
     JsonNode *page_node = json_array_get_element (pages, p);
     JsonObject *page;
     JsonArray *cards;
-    if (!JSON_NODE_HOLDS_OBJECT (page_node))
+    if (page_node == NULL || !JSON_NODE_HOLDS_OBJECT (page_node))
       goto invalid;
     page = json_node_get_object (page_node);
     cards = ha_dashboard_array (page, "cards");
@@ -82,7 +82,7 @@ ha_dashboard_model_parse (const char *data, GError **error)
       JsonObject *card;
       const char *id;
       JsonArray *actions;
-      if (!JSON_NODE_HOLDS_OBJECT (card_node))
+      if (card_node == NULL || !JSON_NODE_HOLDS_OBJECT (card_node))
         goto invalid;
       card = json_node_get_object (card_node);
       id = ha_dashboard_string (card, "id");
@@ -94,7 +94,8 @@ ha_dashboard_model_parse (const char *data, GError **error)
         goto invalid;
       for (guint a = 0; a < json_array_get_length (actions); a++) {
         JsonNode *action = json_array_get_element (actions, a);
-        if (!JSON_NODE_HOLDS_OBJECT (action) || !valid_id (ha_dashboard_string (json_node_get_object (action), "id")))
+        if (action == NULL || !JSON_NODE_HOLDS_OBJECT (action) ||
+            !valid_id (ha_dashboard_string (json_node_get_object (action), "id")))
           goto invalid;
       }
     }

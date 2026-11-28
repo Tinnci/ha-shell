@@ -572,7 +572,7 @@ ha_status_model_new_from_file_at_time (const char              *path,
   g_autoptr (GError) error = NULL;
   HaStatusModel *model = g_new0 (HaStatusModel, 1);
 
-  if (!g_key_file_load_from_file (file, path, G_KEY_FILE_NONE, &error))
+  if (path == NULL || *path == '\0' || !g_key_file_load_from_file (file, path, G_KEY_FILE_NONE, &error))
     load_missing_status (model, fallbacks);
   else
     load_file_status (model, file, fallbacks, current_ms);

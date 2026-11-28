@@ -7,10 +7,15 @@
 
 struct _HaLayerTopbar {
   GtkWindow *window;
+  gboolean windowed;
+  GtkWidget *bar;
+  GtkWidget *left_box;
   GtkLabel *clock_label;
   GtkLabel *date_label;
   GtkWidget *home_btn;
   GtkLabel *home_label;
+  GtkWidget *alert_btn;
+  GtkLabel *alert_label;
   GtkWidget *ha_dot;
   GtkWidget *voice_button;
   GtkLabel *voice_label;
@@ -18,6 +23,12 @@ struct _HaLayerTopbar {
   GtkWidget *wifi_icon;
   GtkWidget *batt_icon;
   GtkLabel *batt_label;
+  guint running_count;
+  gboolean ha_live;
+  gboolean status_seen;
+  gboolean voice_active;
+  gboolean low_battery;
+  int battery_percent;
   HaTopbarActionFunc on_control_center;
   HaTopbarActionFunc on_voice_clicked;
   HaTopbarActionFunc on_settings_clicked;
@@ -53,14 +64,6 @@ on_home_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
 }
 
 static void
-on_layout_button_clicked (GtkButton *button, HaLayerTopbar *topbar)
-{
-  (void) button;
-  if (topbar->on_layout_clicked != NULL)
-    topbar->on_layout_clicked (topbar->layout_user_data);
-}
-
-static void
 on_topbar_drag_end (GtkGestureDrag *gesture,
                     double          offset_x,
                     double          offset_y,
@@ -69,6 +72,61 @@ on_topbar_drag_end (GtkGestureDrag *gesture,
   (void) gesture;
   if (offset_y >= 28.0 && fabs (offset_y) > fabs (offset_x) && topbar->on_control_center != NULL)
     topbar->on_control_center (topbar->user_data);
+}
+
+static void
+sync_topbar_mode (HaLayerTopbar *topbar)
+{
+  gboolean app_mode;
+  gboolean ha_offline;
+  gboolean show_alert;
+  gboolean need_visible;
+  gboolean zh;
+
+  if (topbar == NULL || topbar->window == NULL || topbar->bar == NULL)
+    return;
+
+  zh = ha_i18n_language_is_zh ();
+  app_mode = topbar->running_count > 0;
+  ha_offline = topbar->status_seen && !topbar->ha_live;
+  show_alert = !app_mode && (ha_offline || topbar->low_battery);
+  need_visible = app_mode || topbar->voice_active || show_alert;
+
+  if (topbar->left_box != NULL)
+    gtk_widget_set_visible (topbar->left_box, app_mode);
+  if (topbar->sys_btn != NULL)
+    gtk_widget_set_visible (topbar->sys_btn, app_mode);
+  if (topbar->voice_button != NULL)
+    gtk_widget_set_visible (topbar->voice_button, topbar->voice_active);
+
+  if (topbar->alert_btn != NULL && topbar->alert_label != NULL) {
+    if (show_alert) {
+      g_autofree char *txt = ha_offline
+        ? g_strdup (zh ? "HA 离线" : "HA Offline")
+        : g_strdup_printf (zh ? "低电量 %d%%" : "Battery %d%%", topbar->battery_percent);
+      gtk_label_set_text (topbar->alert_label, txt);
+      gtk_widget_set_visible (topbar->alert_btn, TRUE);
+    } else {
+      gtk_widget_set_visible (topbar->alert_btn, FALSE);
+    }
+  }
+
+  if (app_mode)
+    gtk_widget_add_css_class (topbar->bar, "ha-topbar-app-mode");
+  else
+    gtk_widget_remove_css_class (topbar->bar, "ha-topbar-app-mode");
+
+  if (!topbar->windowed && gtk_layer_is_supported ()) {
+    if (app_mode)
+      gtk_layer_auto_exclusive_zone_enable (topbar->window);
+    else
+      gtk_layer_set_exclusive_zone (topbar->window, 0);
+    gtk_widget_set_visible (GTK_WIDGET (topbar->window), need_visible);
+    if (need_visible)
+      gtk_window_present (topbar->window);
+  } else {
+    gtk_widget_set_visible (topbar->bar, need_visible);
+  }
 }
 
 HaLayerTopbar *
@@ -83,6 +141,7 @@ ha_layer_topbar_new (GtkApplication     *app,
   GtkWidget *bar, *left_box, *right_box, *sys_box;
   gboolean zh = ha_i18n_language_is_zh ();
 
+  topbar->windowed = windowed;
   topbar->on_control_center = on_control_center;
   topbar->on_voice_clicked = on_voice_clicked;
   topbar->on_settings_clicked = on_settings_clicked;
@@ -102,14 +161,16 @@ ha_layer_topbar_new (GtkApplication     *app,
     gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_TOP, TRUE);
     gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_LEFT, TRUE);
     gtk_layer_set_anchor (topbar->window, GTK_LAYER_SHELL_EDGE_RIGHT, TRUE);
-    gtk_layer_auto_exclusive_zone_enable (topbar->window);
+    gtk_layer_set_exclusive_zone (topbar->window, 0);
     gtk_layer_set_keyboard_mode (topbar->window, GTK_LAYER_SHELL_KEYBOARD_MODE_NONE);
   }
 
   bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  topbar->bar = bar;
   gtk_widget_add_css_class (bar, "ha-topbar-bar");
 
   left_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  topbar->left_box = left_box;
   gtk_widget_set_hexpand (left_box, TRUE);
 
   topbar->clock_label = GTK_LABEL (gtk_label_new ("--:--"));
@@ -136,7 +197,18 @@ ha_layer_topbar_new (GtkApplication     *app,
   }
 
   right_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_set_hexpand (right_box, TRUE);
+  gtk_widget_set_halign (right_box, GTK_ALIGN_END);
   gtk_widget_set_valign (right_box, GTK_ALIGN_CENTER);
+
+  topbar->alert_btn = gtk_button_new ();
+  gtk_widget_add_css_class (topbar->alert_btn, "ha-pill-button");
+  gtk_widget_add_css_class (topbar->alert_btn, "ha-topbar-alert-pill");
+  topbar->alert_label = GTK_LABEL (gtk_label_new (""));
+  gtk_button_set_child (GTK_BUTTON (topbar->alert_btn), GTK_WIDGET (topbar->alert_label));
+  gtk_widget_set_visible (topbar->alert_btn, FALSE);
+  g_signal_connect (topbar->alert_btn, "clicked", G_CALLBACK (on_cc_button_clicked), topbar);
+  gtk_box_append (GTK_BOX (right_box), topbar->alert_btn);
 
   topbar->voice_button = gtk_button_new ();
   gtk_widget_add_css_class (topbar->voice_button, "ha-pill-button");
@@ -146,21 +218,6 @@ ha_layer_topbar_new (GtkApplication     *app,
   gtk_widget_set_visible (topbar->voice_button, FALSE);
   g_signal_connect (topbar->voice_button, "clicked", G_CALLBACK (on_voice_button_clicked), topbar);
   gtk_box_append (GTK_BOX (right_box), topbar->voice_button);
-
-  {
-    GtkWidget *lbtn = gtk_button_new ();
-    GtkWidget *lbox = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
-    GtkWidget *lic = gtk_image_new_from_icon_name ("view-grid-symbolic");
-    gtk_image_set_pixel_size (GTK_IMAGE (lic), 14);
-    gtk_widget_add_css_class (lbtn, "ha-pill-button");
-    gtk_widget_add_css_class (lbtn, "ha-topbar-sys-btn");
-    gtk_box_append (GTK_BOX (lbox), lic);
-    gtk_box_append (GTK_BOX (lbox), gtk_label_new (zh ? "表盘" : "Faces"));
-    gtk_button_set_child (GTK_BUTTON (lbtn), lbox);
-    gtk_widget_set_tooltip_text (lbtn, zh ? "切换 HomeView 表盘与风格" : "Switch HomeView Faces");
-    g_signal_connect (lbtn, "clicked", G_CALLBACK (on_layout_button_clicked), topbar);
-    gtk_box_append (GTK_BOX (right_box), lbtn);
-  }
 
   topbar->sys_btn = gtk_button_new ();
   gtk_widget_add_css_class (topbar->sys_btn, "ha-pill-button");
@@ -192,9 +249,7 @@ ha_layer_topbar_new (GtkApplication     *app,
     gtk_widget_add_controller (bar, GTK_EVENT_CONTROLLER (down_drag));
   }
   gtk_window_set_child (topbar->window, bar);
-
-  if (!windowed)
-    gtk_window_present (topbar->window);
+  sync_topbar_mode (topbar);
 
   return topbar;
 }
@@ -239,6 +294,8 @@ ha_layer_topbar_update_status (HaLayerTopbar *topbar,
   g_return_if_fail (topbar != NULL);
   (void) weather_text;
 
+  topbar->ha_live = ha_live;
+  topbar->status_seen = TRUE;
   if (ha_live)
     gtk_widget_add_css_class (topbar->ha_dot, "connected");
   else
@@ -250,7 +307,10 @@ ha_layer_topbar_update_status (HaLayerTopbar *topbar,
   if (voice_text != NULL && *voice_text != '\0')
     gtk_label_set_text (topbar->voice_label, voice_text);
 
-  gtk_widget_set_visible (topbar->voice_button, voice_active);
+  if (voice_text != NULL || voice_active)
+    topbar->voice_active = voice_active;
+
+  sync_topbar_mode (topbar);
 }
 
 void
@@ -268,11 +328,17 @@ ha_layer_topbar_update_sys (HaLayerTopbar     *topbar,
 
   gtk_image_set_from_icon_name (GTK_IMAGE (topbar->batt_icon),
                                 ha_sys_status_battery_icon (sys));
-  if (sys->has_battery && sys->battery_percent >= 0)
+  if (sys->has_battery && sys->battery_percent >= 0) {
     batt_txt = g_strdup_printf ("%s%d%%", sys->charging ? "⚡" : "", sys->battery_percent);
-  else
+    topbar->battery_percent = sys->battery_percent;
+    topbar->low_battery = (sys->battery_percent <= 15 && !sys->charging);
+  } else {
     batt_txt = g_strdup ("AC");
+    topbar->battery_percent = 100;
+    topbar->low_battery = FALSE;
+  }
   gtk_label_set_text (topbar->batt_label, batt_txt);
+  sync_topbar_mode (topbar);
 }
 
 void
@@ -303,18 +369,19 @@ ha_layer_topbar_update_running_apps (HaLayerTopbar *topbar,
   gboolean zh;
 
   g_return_if_fail (topbar != NULL);
+  topbar->running_count = running_count;
   if (topbar->home_btn == NULL)
     return;
 
   if (running_count == 0) {
     gtk_widget_set_visible (topbar->home_btn, FALSE);
-    return;
+  } else {
+    zh = ha_i18n_language_is_zh ();
+    txt = g_strdup_printf (zh ? "返回桌面 (%u)" : "Home (%u)", running_count);
+    gtk_label_set_text (topbar->home_label, txt);
+    gtk_widget_set_visible (topbar->home_btn, TRUE);
   }
-
-  zh = ha_i18n_language_is_zh ();
-  txt = g_strdup_printf (zh ? "返回桌面 (%u)" : "Home (%u)", running_count);
-  gtk_label_set_text (topbar->home_label, txt);
-  gtk_widget_set_visible (topbar->home_btn, TRUE);
+  sync_topbar_mode (topbar);
 }
 
 void

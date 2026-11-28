@@ -12,6 +12,7 @@ depends="
 	gtk4-layer-shell
 	json-glib
 	libadwaita
+	libepoxy
 	phoc
 	"
 makedepends="
@@ -20,6 +21,7 @@ makedepends="
 	gtk4-layer-shell-dev
 	json-glib-dev
 	libadwaita-dev
+	libepoxy-dev
 	linux-headers
 	meson
 	ninja

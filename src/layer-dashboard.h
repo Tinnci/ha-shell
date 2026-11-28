@@ -16,6 +16,9 @@ typedef void (*HaDashboardSummaryCallback) (gboolean    ha_live,
 
 typedef void (*HaDashboardOverlayAction) (gpointer user_data);
 typedef void (*HaDashboardDeviceCallback) (JsonObject *card, gpointer user_data);
+typedef void (*HaDashboardDrawerCallback) (const char *tab_name, gpointer user_data);
+typedef void (*HaDashboardModelCallback) (JsonObject *root, gpointer user_data);
+typedef void (*HaDashboardMotionCallback) (gboolean active, gpointer user_data);
 
 HaLayerDashboard *ha_layer_dashboard_new (GtkApplication             *app,
                                           gboolean                    windowed,
@@ -53,5 +56,19 @@ void ha_layer_dashboard_set_layout_picker_callback (HaLayerDashboard         *da
 void ha_layer_dashboard_set_surface_tone_callback (HaLayerDashboard         *dashboard,
                                                    HaDashboardOverlayAction  callback,
                                                    gpointer                  user_data);
+void ha_layer_dashboard_set_drawer_callback (HaLayerDashboard          *dashboard,
+                                             HaDashboardDrawerCallback  callback,
+                                             gpointer                   user_data);
+void ha_layer_dashboard_set_model_callback (HaLayerDashboard         *dashboard,
+                                            HaDashboardModelCallback  callback,
+                                            gpointer                  user_data);
+void ha_layer_dashboard_set_motion_callback (HaLayerDashboard          *dashboard,
+                                             HaDashboardMotionCallback  callback,
+                                             gpointer                   user_data);
+JsonObject *ha_layer_dashboard_get_model_root (HaLayerDashboard *dashboard);
 void ha_layer_dashboard_tick_clock (HaLayerDashboard *dashboard);
+void ha_layer_dashboard_step_face (HaLayerDashboard *dashboard, int dir);
+
+void ha_layer_dashboard_set_edit_mode (HaLayerDashboard *dashboard, gboolean edit_mode);
+gboolean ha_layer_dashboard_get_edit_mode (const HaLayerDashboard *dashboard);
 gboolean ha_layer_dashboard_is_light_surface (HaLayerDashboard *dashboard);

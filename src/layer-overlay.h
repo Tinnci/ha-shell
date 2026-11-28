@@ -3,6 +3,7 @@
 #include "dbus-compat.h"
 #include "ha-status-model.h"
 #include "ha-voice-motion.h"
+#include "sys-status.h"
 #include "toplevel-manager.h"
 #include "wallpaper.h"
 
@@ -18,6 +19,7 @@ typedef enum {
   HA_OVERLAY_MODE_SETTINGS,
   HA_OVERLAY_MODE_DEVICE,
   HA_OVERLAY_MODE_LAYOUT_PICKER,
+  HA_OVERLAY_MODE_DRAWER,
 } HaOverlayMode;
 
 typedef struct _HaLayerOverlay HaLayerOverlay;
@@ -38,9 +40,12 @@ void ha_layer_overlay_set_toplevel_manager (HaLayerOverlay    *overlay,
 void ha_layer_overlay_refresh_recents (HaLayerOverlay *overlay);
 
 void ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode);
+void ha_layer_overlay_show_drawer (HaLayerOverlay *overlay, const char *tab_name);
+const char *ha_layer_overlay_get_drawer_tab (const HaLayerOverlay *overlay);
 void ha_layer_overlay_show_settings_page (HaLayerOverlay *overlay, const char *page_name);
 void ha_layer_overlay_show_device_card (HaLayerOverlay *overlay, JsonObject *card);
 void ha_layer_overlay_refresh_device_card (HaLayerOverlay *overlay, JsonObject *card);
+void ha_layer_overlay_update_dashboard (HaLayerOverlay *overlay, JsonObject *root);
 const char *ha_layer_overlay_get_active_device_id (const HaLayerOverlay *overlay);
 void ha_layer_overlay_hide (HaLayerOverlay *overlay);
 HaOverlayMode ha_layer_overlay_get_mode (const HaLayerOverlay *overlay);
@@ -48,6 +53,9 @@ HaOverlayMode ha_layer_overlay_get_mode (const HaLayerOverlay *overlay);
 void ha_layer_overlay_update_clock (HaLayerOverlay *overlay,
                                     const char     *time_text,
                                     const char     *date_text);
+
+void ha_layer_overlay_update_sys (HaLayerOverlay     *overlay,
+                                  const HaSysStatus *sys);
 
 void ha_layer_overlay_update_standby_info (HaLayerOverlay *overlay,
                                            const char     *weather_summary,
@@ -64,5 +72,9 @@ void ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
 
 void ha_layer_overlay_update_status (HaLayerOverlay *overlay, const HaStatusModel *model);
 void ha_layer_overlay_sync_brightness (HaLayerOverlay *overlay, int brightness);
+void ha_layer_overlay_set_perf_callback (HaLayerOverlay *overlay,
+                                         void          (*callback) (gboolean enabled, gpointer user_data),
+                                         gpointer        user_data);
+void ha_layer_overlay_sync_perf_hud (HaLayerOverlay *overlay, gboolean enabled);
 
 GtkWidget *ha_layer_overlay_get_sheet_widget (HaLayerOverlay *overlay);

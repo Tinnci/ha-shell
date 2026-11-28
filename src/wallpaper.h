@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cairo.h>
+#include <gdk/gdk.h>
 #include <glib.h>
 
 typedef enum {
@@ -16,6 +17,8 @@ typedef enum {
   HA_STANDBY_STYLE_MINIMAL = 0,
   HA_STANDBY_STYLE_EDITORIAL,
   HA_STANDBY_STYLE_PHOTO_FRAME,
+  HA_STANDBY_STYLE_ANALOG_FADE,
+  HA_STANDBY_STYLE_DIGITAL_STACKED,
 } HaStandbyStyle;
 
 typedef enum {
@@ -23,6 +26,8 @@ typedef enum {
   HA_BENTO_LAYOUT_HOME_FOCUS,
   HA_BENTO_LAYOUT_GALLERY,
   HA_BENTO_LAYOUT_CLASSIC,
+  HA_BENTO_LAYOUT_CLOCK_STUDIO,
+  HA_BENTO_LAYOUT_CALENDAR,
 } HaBentoLayout;
 
 typedef struct _HaWallpaper HaWallpaper;
@@ -82,6 +87,11 @@ cairo_surface_t *ha_wallpaper_get_base_surface (HaWallpaper *wp);
 cairo_surface_t *ha_wallpaper_get_soft_surface (HaWallpaper *wp);
 cairo_surface_t *ha_wallpaper_get_glass_surface (HaWallpaper *wp);
 cairo_surface_t *ha_wallpaper_get_deep_glass_surface (HaWallpaper *wp);
+GdkTexture *ha_wallpaper_get_base_texture (HaWallpaper *wp);
+GdkTexture *ha_wallpaper_get_soft_texture (HaWallpaper *wp);
+GdkTexture *ha_wallpaper_get_glass_texture (HaWallpaper *wp);
+GdkTexture *ha_wallpaper_get_deep_glass_texture (HaWallpaper *wp);
+guint64 ha_wallpaper_get_generation (const HaWallpaper *wp);
 double ha_wallpaper_get_seed_hue (HaWallpaper *wp);
 void ha_wallpaper_get_tonal_rgb (HaWallpaper *wp,
                                  double       hue_offset,

@@ -59,15 +59,23 @@ test_prefs_roundtrip (void)
   ha_wallpaper_set_bedside_night_dim (a, FALSE);
   ha_wallpaper_set_high_contrast_care (a, TRUE);
   g_assert_true (ha_wallpaper_set_standby_style_id (a, "editorial"));
+  g_assert_true (ha_wallpaper_set_standby_style_id (a, "analog-fade"));
+  g_assert_cmpint (ha_wallpaper_get_standby_style (a), ==, HA_STANDBY_STYLE_ANALOG_FADE);
+  g_assert_true (ha_wallpaper_set_standby_style_id (a, "digital-stacked"));
+  g_assert_cmpint (ha_wallpaper_get_standby_style (a), ==, HA_STANDBY_STYLE_DIGITAL_STACKED);
   g_assert_true (ha_wallpaper_set_bento_layout_id (a, "home-focus"));
   g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_HOME_FOCUS);
   g_assert_true (ha_wallpaper_set_bento_layout_id (a, "gallery"));
   g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_GALLERY);
   g_assert_true (ha_wallpaper_set_bento_layout_id (a, "classic"));
   g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_CLASSIC);
+  g_assert_true (ha_wallpaper_set_bento_layout_id (a, "clock-studio"));
+  g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_CLOCK_STUDIO);
+  g_assert_true (ha_wallpaper_set_bento_layout_id (a, "calendar"));
+  g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_CALENDAR);
   g_assert_true (ha_wallpaper_set_bento_layout_id (a, "modular"));
   g_assert_cmpint (ha_wallpaper_get_bento_layout (a), ==, HA_BENTO_LAYOUT_MODULAR);
-  g_assert_true (ha_wallpaper_set_bento_layout_id (a, "home-focus"));
+  g_assert_true (ha_wallpaper_set_bento_layout_id (a, "calendar"));
   ha_wallpaper_set_photo_rotate_s (a, 60);
   ha_wallpaper_set_standby_timeout_s (a, 600);
   g_assert_true (ha_wallpaper_toggle_pinned_app (a, "org.gnome.Console.desktop"));
@@ -83,9 +91,9 @@ test_prefs_roundtrip (void)
   g_assert_true (ha_wallpaper_get_night_glass (b));
   g_assert_false (ha_wallpaper_get_bedside_night_dim (b));
   g_assert_true (ha_wallpaper_get_high_contrast_care (b));
-  g_assert_cmpstr (ha_wallpaper_get_standby_style_id (b), ==, "editorial");
-  g_assert_cmpstr (ha_wallpaper_get_bento_layout_id (b), ==, "home-focus");
-  g_assert_cmpint (ha_wallpaper_get_bento_layout (b), ==, HA_BENTO_LAYOUT_HOME_FOCUS);
+  g_assert_cmpstr (ha_wallpaper_get_standby_style_id (b), ==, "digital-stacked");
+  g_assert_cmpstr (ha_wallpaper_get_bento_layout_id (b), ==, "calendar");
+  g_assert_cmpint (ha_wallpaper_get_bento_layout (b), ==, HA_BENTO_LAYOUT_CALENDAR);
   g_assert_cmpint (ha_wallpaper_get_photo_rotate_s (b), ==, 60);
   g_assert_cmpint (ha_wallpaper_get_standby_timeout_s (b), ==, 600);
   g_assert_true (ha_wallpaper_is_app_pinned (b, "org.gnome.Console.desktop"));
@@ -102,11 +110,63 @@ test_prefs_roundtrip (void)
   g_remove (tmp_path);
 }
 
+static void
+test_generation_contract_and_corrupt_files (void)
+{
+  g_autoptr (HaWallpaper) wp = ha_wallpaper_new (320, 200);
+  g_autofree char *bad_json = g_build_filename (g_get_tmp_dir (), "ha-shell-corrupt-prefs.json", NULL);
+  g_autofree char *bad_img = g_build_filename (g_get_tmp_dir (), "ha-shell-corrupt-photo.png", NULL);
+  guint64 g0, g1;
+
+  g_assert_nonnull (ha_wallpaper_get_base_surface (wp));
+  g0 = ha_wallpaper_get_generation (wp);
+  g_assert_cmpuint (g0, >, 0);
+
+  /* Non-visual prefs mutations MUST NOT bump generation */
+  ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_GALLERY);
+  ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_MODULAR);
+  ha_wallpaper_set_standby_style (wp, HA_STANDBY_STYLE_EDITORIAL);
+  ha_wallpaper_set_bedside_night_dim (wp, FALSE);
+  ha_wallpaper_set_photo_rotate_s (wp, 120);
+  ha_wallpaper_set_standby_timeout_s (wp, 600);
+  ha_wallpaper_toggle_pinned_app (wp, "org.gnome.Console.desktop");
+  g_assert_cmpuint (ha_wallpaper_get_generation (wp), ==, g0);
+
+  /* Visual mutators MUST bump generation */
+  ha_wallpaper_set_night_glass (wp, TRUE);
+  g1 = ha_wallpaper_get_generation (wp);
+  g_assert_cmpuint (g1, >, g0);
+
+  ha_wallpaper_set_high_contrast_care (wp, TRUE);
+  g_assert_cmpuint (ha_wallpaper_get_generation (wp), >, g1);
+  g1 = ha_wallpaper_get_generation (wp);
+
+  ha_wallpaper_set_preset (wp, HA_WALLPAPER_PRESET_ALPINE);
+  g_assert_cmpuint (ha_wallpaper_get_generation (wp), >, g1);
+  g1 = ha_wallpaper_get_generation (wp);
+
+  ha_wallpaper_set_size (wp, 400, 250);
+  g_assert_cmpuint (ha_wallpaper_get_generation (wp), >, g1);
+
+  /* Corrupt prefs & missing/corrupt photos must degrade safely */
+  g_assert_true (g_file_set_contents (bad_json, "{not valid json", -1, NULL));
+  g_assert_false (ha_wallpaper_load_prefs_from (wp, bad_json));
+  g_assert_false (ha_wallpaper_set_photo_path (wp, "/nonexistent/missing-photo-999.jpg"));
+
+  g_assert_true (g_file_set_contents (bad_img, "", 0, NULL));
+  g_assert_true (ha_wallpaper_set_photo_path (wp, bad_img));
+  g_assert_nonnull (ha_wallpaper_get_base_surface (wp));
+
+  g_remove (bad_json);
+  g_remove (bad_img);
+}
+
 int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/wallpaper/presets-and-blur", test_presets_and_blur);
   g_test_add_func ("/wallpaper/prefs-roundtrip", test_prefs_roundtrip);
+  g_test_add_func ("/wallpaper/generation-and-corrupt", test_generation_contract_and_corrupt_files);
   return g_test_run ();
 }

@@ -33,8 +33,13 @@ struct _HaWallpaper {
   cairo_surface_t *soft_surface;
   cairo_surface_t *glass_surface;
   cairo_surface_t *deep_glass_surface;
+  GdkTexture *base_texture;
+  GdkTexture *soft_texture;
+  GdkTexture *glass_texture;
+  GdkTexture *deep_glass_texture;
   GArray *listeners;
   guint next_listener_id;
+  guint64 generation;
   double seed_hue;
   gboolean dirty;
 };
@@ -466,6 +471,10 @@ ensure_surfaces (HaWallpaper *wp)
   g_clear_pointer (&wp->soft_surface, cairo_surface_destroy);
   g_clear_pointer (&wp->glass_surface, cairo_surface_destroy);
   g_clear_pointer (&wp->deep_glass_surface, cairo_surface_destroy);
+  g_clear_object (&wp->base_texture);
+  g_clear_object (&wp->soft_texture);
+  g_clear_object (&wp->glass_texture);
+  g_clear_object (&wp->deep_glass_texture);
 
   wp->base_surface = cairo_image_surface_create (CAIRO_FORMAT_RGB24, wp->width, wp->height);
   cr = cairo_create (wp->base_surface);
@@ -479,6 +488,7 @@ ensure_surfaces (HaWallpaper *wp)
   wp->deep_glass_surface = build_blurred_surface (wp->base_surface, wp->width, wp->height, 10, 6, 3);
   compute_seed_hue (wp);
   wp->dirty = FALSE;
+  wp->generation++;
 }
 
 HaWallpaper *
@@ -500,6 +510,7 @@ ha_wallpaper_new (int width, int height)
   wp->pinned_apps = g_ptr_array_new_with_free_func (g_free);
   wp->listeners = g_array_new (FALSE, FALSE, sizeof (WallpaperListener));
   wp->next_listener_id = 1;
+  wp->generation = 1;
   wp->seed_hue = 34.0;
   wp->dirty = TRUE;
   return wp;
@@ -514,6 +525,10 @@ ha_wallpaper_free (HaWallpaper *wp)
   g_clear_pointer (&wp->soft_surface, cairo_surface_destroy);
   g_clear_pointer (&wp->glass_surface, cairo_surface_destroy);
   g_clear_pointer (&wp->deep_glass_surface, cairo_surface_destroy);
+  g_clear_object (&wp->base_texture);
+  g_clear_object (&wp->soft_texture);
+  g_clear_object (&wp->glass_texture);
+  g_clear_object (&wp->deep_glass_texture);
   g_clear_pointer (&wp->photo_path, g_free);
   g_clear_pointer (&wp->pinned_apps, g_ptr_array_unref);
   if (wp->listeners != NULL)
@@ -532,6 +547,7 @@ ha_wallpaper_set_size (HaWallpaper *wp, int width, int height)
   wp->width = nw;
   wp->height = nh;
   wp->dirty = TRUE;
+  wp->generation++;
   notify_listeners (wp);
 }
 
@@ -568,6 +584,7 @@ ha_wallpaper_set_preset (HaWallpaper *wp, HaWallpaperPreset preset)
     return;
   wp->preset = preset;
   wp->dirty = TRUE;
+  wp->generation++;
   notify_listeners (wp);
 }
 
@@ -593,6 +610,7 @@ ha_wallpaper_set_custom_color (HaWallpaper *wp, int hue, int lightness)
   wp->lightness = CLAMP (lightness, 15, 85);
   wp->preset = HA_WALLPAPER_PRESET_CUSTOM;
   wp->dirty = TRUE;
+  wp->generation++;
   notify_listeners (wp);
 }
 
@@ -610,6 +628,7 @@ ha_wallpaper_set_photo_path (HaWallpaper *wp, const char *path)
   wp->photo_path = g_strdup (path);
   wp->preset = HA_WALLPAPER_PRESET_PHOTO;
   wp->dirty = TRUE;
+  wp->generation++;
   notify_listeners (wp);
   return TRUE;
 }
@@ -624,6 +643,7 @@ ha_wallpaper_set_night_glass (HaWallpaper *wp, gboolean night_glass)
   if (wp->night_glass == night_glass)
     return;
   wp->night_glass = night_glass;
+  wp->generation++;
   notify_listeners (wp);
 }
 
@@ -664,6 +684,7 @@ ha_wallpaper_set_high_contrast_care (HaWallpaper *wp, gboolean enabled)
   if (wp->high_contrast_care == enabled)
     return;
   wp->high_contrast_care = enabled;
+  wp->generation++;
   notify_listeners (wp);
 }
 
@@ -681,6 +702,8 @@ ha_wallpaper_get_standby_style_id (const HaWallpaper *wp)
   switch (wp->standby_style) {
   case HA_STANDBY_STYLE_EDITORIAL: return "editorial";
   case HA_STANDBY_STYLE_PHOTO_FRAME: return "photo-frame";
+  case HA_STANDBY_STYLE_ANALOG_FADE: return "analog-fade";
+  case HA_STANDBY_STYLE_DIGITAL_STACKED: return "digital-stacked";
   case HA_STANDBY_STYLE_MINIMAL:
   default: return "minimal";
   }
@@ -690,6 +713,8 @@ void
 ha_wallpaper_set_standby_style (HaWallpaper *wp, HaStandbyStyle style)
 {
   g_return_if_fail (wp != NULL);
+  if (style < HA_STANDBY_STYLE_MINIMAL || style > HA_STANDBY_STYLE_DIGITAL_STACKED)
+    style = HA_STANDBY_STYLE_MINIMAL;
   if (wp->standby_style == style)
     return;
   wp->standby_style = style;
@@ -703,6 +728,8 @@ ha_wallpaper_set_standby_style_id (HaWallpaper *wp, const char *style_id)
   if (g_strcmp0 (style_id, "minimal") == 0) ha_wallpaper_set_standby_style (wp, HA_STANDBY_STYLE_MINIMAL);
   else if (g_strcmp0 (style_id, "editorial") == 0) ha_wallpaper_set_standby_style (wp, HA_STANDBY_STYLE_EDITORIAL);
   else if (g_strcmp0 (style_id, "photo-frame") == 0) ha_wallpaper_set_standby_style (wp, HA_STANDBY_STYLE_PHOTO_FRAME);
+  else if (g_strcmp0 (style_id, "analog-fade") == 0) ha_wallpaper_set_standby_style (wp, HA_STANDBY_STYLE_ANALOG_FADE);
+  else if (g_strcmp0 (style_id, "digital-stacked") == 0) ha_wallpaper_set_standby_style (wp, HA_STANDBY_STYLE_DIGITAL_STACKED);
   else return FALSE;
   return TRUE;
 }
@@ -721,6 +748,8 @@ ha_wallpaper_get_bento_layout_id (const HaWallpaper *wp)
   case HA_BENTO_LAYOUT_HOME_FOCUS: return "home-focus";
   case HA_BENTO_LAYOUT_GALLERY: return "gallery";
   case HA_BENTO_LAYOUT_CLASSIC: return "classic";
+  case HA_BENTO_LAYOUT_CLOCK_STUDIO: return "clock-studio";
+  case HA_BENTO_LAYOUT_CALENDAR: return "calendar";
   case HA_BENTO_LAYOUT_MODULAR:
   default: return "modular";
   }
@@ -730,7 +759,7 @@ void
 ha_wallpaper_set_bento_layout (HaWallpaper *wp, HaBentoLayout layout)
 {
   g_return_if_fail (wp != NULL);
-  if (layout < HA_BENTO_LAYOUT_MODULAR || layout > HA_BENTO_LAYOUT_CLASSIC)
+  if (layout < HA_BENTO_LAYOUT_MODULAR || layout > HA_BENTO_LAYOUT_CALENDAR)
     layout = HA_BENTO_LAYOUT_MODULAR;
   if (wp->bento_layout == layout)
     return;
@@ -746,6 +775,8 @@ ha_wallpaper_set_bento_layout_id (HaWallpaper *wp, const char *layout_id)
   else if (g_strcmp0 (layout_id, "home-focus") == 0) ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_HOME_FOCUS);
   else if (g_strcmp0 (layout_id, "gallery") == 0) ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_GALLERY);
   else if (g_strcmp0 (layout_id, "classic") == 0) ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_CLASSIC);
+  else if (g_strcmp0 (layout_id, "clock-studio") == 0) ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_CLOCK_STUDIO);
+  else if (g_strcmp0 (layout_id, "calendar") == 0) ha_wallpaper_set_bento_layout (wp, HA_BENTO_LAYOUT_CALENDAR);
   else return FALSE;
   return TRUE;
 }
@@ -824,6 +855,82 @@ ha_wallpaper_get_deep_glass_surface (HaWallpaper *wp)
   g_return_val_if_fail (wp != NULL, NULL);
   ensure_surfaces (wp);
   return wp->deep_glass_surface;
+}
+
+static GdkTexture *
+texture_from_cairo (cairo_surface_t *surf)
+{
+  cairo_format_t fmt;
+  GdkMemoryFormat gfmt;
+  int w, h, stride;
+  const unsigned char *data;
+  g_autoptr (GBytes) bytes = NULL;
+
+  if (surf == NULL)
+    return NULL;
+
+  cairo_surface_flush (surf);
+  w = cairo_image_surface_get_width (surf);
+  h = cairo_image_surface_get_height (surf);
+  stride = cairo_image_surface_get_stride (surf);
+  fmt = cairo_image_surface_get_format (surf);
+  data = cairo_image_surface_get_data (surf);
+  if (w <= 0 || h <= 0 || stride <= 0 || data == NULL)
+    return NULL;
+
+  /* Little-endian aarch64 Cairo 32-bit pixels: BGRA / BGRX in byte order */
+  gfmt = (fmt == CAIRO_FORMAT_ARGB32)
+    ? GDK_MEMORY_B8G8R8A8_PREMULTIPLIED
+    : GDK_MEMORY_B8G8R8X8;
+
+  bytes = g_bytes_new (data, (gsize) stride * (gsize) h);
+  return gdk_memory_texture_new (w, h, gfmt, bytes, (gsize) stride);
+}
+
+GdkTexture *
+ha_wallpaper_get_base_texture (HaWallpaper *wp)
+{
+  g_return_val_if_fail (wp != NULL, NULL);
+  ensure_surfaces (wp);
+  if (wp->base_texture == NULL && wp->base_surface != NULL)
+    wp->base_texture = texture_from_cairo (wp->base_surface);
+  return wp->base_texture;
+}
+
+GdkTexture *
+ha_wallpaper_get_soft_texture (HaWallpaper *wp)
+{
+  g_return_val_if_fail (wp != NULL, NULL);
+  ensure_surfaces (wp);
+  if (wp->soft_texture == NULL && wp->soft_surface != NULL)
+    wp->soft_texture = texture_from_cairo (wp->soft_surface);
+  return wp->soft_texture;
+}
+
+GdkTexture *
+ha_wallpaper_get_glass_texture (HaWallpaper *wp)
+{
+  g_return_val_if_fail (wp != NULL, NULL);
+  ensure_surfaces (wp);
+  if (wp->glass_texture == NULL && wp->glass_surface != NULL)
+    wp->glass_texture = texture_from_cairo (wp->glass_surface);
+  return wp->glass_texture;
+}
+
+GdkTexture *
+ha_wallpaper_get_deep_glass_texture (HaWallpaper *wp)
+{
+  g_return_val_if_fail (wp != NULL, NULL);
+  ensure_surfaces (wp);
+  if (wp->deep_glass_texture == NULL && wp->deep_glass_surface != NULL)
+    wp->deep_glass_texture = texture_from_cairo (wp->deep_glass_surface);
+  return wp->deep_glass_texture;
+}
+
+guint64
+ha_wallpaper_get_generation (const HaWallpaper *wp)
+{
+  return wp != NULL ? wp->generation : 0;
 }
 
 double
@@ -1009,6 +1116,7 @@ ha_wallpaper_load_prefs_from (HaWallpaper *wp, const char *path)
   }
 
   wp->dirty = TRUE;
+  wp->generation++;
   notify_listeners (wp);
   return TRUE;
 }
@@ -1108,5 +1216,6 @@ void
 ha_wallpaper_touch (HaWallpaper *wp)
 {
   g_return_if_fail (wp != NULL);
+  wp->generation++;
   notify_listeners (wp);
 }

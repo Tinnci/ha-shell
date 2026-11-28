@@ -10,10 +10,14 @@
 #include "layer-dashboard.h"
 #include "layer-overlay.h"
 #include "layer-topbar.h"
+#include "perf-monitor.h"
 #include "power-key.h"
 #include "sys-status.h"
 #include "toplevel-manager.h"
 #include "wallpaper.h"
+
+#include <glib-unix.h>
+#include <signal.h>
 
 #ifndef HA_SHELL_DATADIR
 #define HA_SHELL_DATADIR "/usr/share/ha-shell"
@@ -28,6 +32,7 @@ struct _HaShellApp {
   HaLayerTopbar *topbar;
   HaLayerDashboard *dashboard;
   HaLayerOverlay *overlay;
+  HaPerfMonitor *perf;
   HaPowerKey *power_key;
   HaToplevelManager *toplevels;
   GCancellable *cancellable;
@@ -36,6 +41,8 @@ struct _HaShellApp {
   guint rotate_source_id;
   guint idle_check_id;
   guint wp_listener_id;
+  guint usr1_source_id;
+  guint usr2_source_id;
   int rotate_interval_s;
   gint64 last_activity_us;
   int pre_bedside_brightness;
@@ -94,6 +101,16 @@ note_user_activity (gpointer user_data)
 {
   HaShellApp *shell = user_data;
   shell->last_activity_us = g_get_monotonic_time ();
+  if (shell->perf != NULL)
+    ha_perf_monitor_mark_interaction (shell->perf);
+}
+
+static void
+on_dashboard_motion_active (gboolean active, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell->perf != NULL)
+    ha_perf_monitor_set_motion_active (shell->perf, active);
 }
 
 static void
@@ -136,11 +153,12 @@ update_sys_tick (gpointer user_data)
 {
   HaShellApp *shell = user_data;
   HaSysStatus st = { 0 };
-  if (shell->topbar != NULL) {
-    ha_sys_status_read (&st);
+  ha_sys_status_read (&st);
+  if (shell->topbar != NULL)
     ha_layer_topbar_update_sys (shell->topbar, &st);
-    ha_sys_status_clear (&st);
-  }
+  if (shell->overlay != NULL)
+    ha_layer_overlay_update_sys (shell->overlay, &st);
+  ha_sys_status_clear (&st);
   return G_SOURCE_CONTINUE;
 }
 
@@ -247,6 +265,31 @@ on_power_key_event (HaPowerKeyEvent event, gpointer user_data)
 }
 
 static gboolean
+on_sigusr1_step_face (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell->dashboard != NULL &&
+      (shell->overlay == NULL || ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_NONE)) {
+    note_user_activity (shell);
+    ha_layer_dashboard_step_face (shell->dashboard, 1);
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean
+on_sigusr2_toggle_edit_mode (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell->dashboard != NULL &&
+      (shell->overlay == NULL || ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_NONE)) {
+    note_user_activity (shell);
+    ha_layer_dashboard_set_edit_mode (shell->dashboard,
+                                      !ha_layer_dashboard_get_edit_mode (shell->dashboard));
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static gboolean
 on_gdk_key_pressed (GtkEventControllerKey *ctrl,
                     guint                  keyval,
                     guint                  keycode,
@@ -259,6 +302,13 @@ on_gdk_key_pressed (GtkEventControllerKey *ctrl,
   (void) state;
   if (keyval == GDK_KEY_PowerOff && shell->power_key != NULL) {
     ha_power_key_feed_press (shell->power_key);
+    return GDK_EVENT_STOP;
+  }
+  if ((keyval == GDK_KEY_Left || keyval == GDK_KEY_Right) &&
+      shell->dashboard != NULL &&
+      (shell->overlay == NULL || ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_NONE)) {
+    note_user_activity (shell);
+    ha_layer_dashboard_step_face (shell->dashboard, keyval == GDK_KEY_Right ? 1 : -1);
     return GDK_EVENT_STOP;
   }
   return GDK_EVENT_PROPAGATE;
@@ -360,14 +410,40 @@ on_open_controls (gpointer user_data)
 }
 
 static void
-on_open_apps (gpointer user_data)
+on_open_drawer (const char *tab_name, gpointer user_data)
 {
   HaShellApp *shell = user_data;
+  const char *target = (tab_name != NULL && *tab_name != '\0') ? tab_name : "devices";
   note_user_activity (shell);
-  if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_APPS)
+  if (shell->overlay == NULL)
+    return;
+  if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_DRAWER &&
+      g_strcmp0 (ha_layer_overlay_get_drawer_tab (shell->overlay), target) == 0)
     ha_layer_overlay_hide (shell->overlay);
   else
-    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_APPS);
+    ha_layer_overlay_show_drawer (shell->overlay, target);
+}
+
+static void
+on_dashboard_model_changed (JsonObject *root, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell->overlay != NULL && root != NULL)
+    ha_layer_overlay_update_dashboard (shell->overlay, root);
+}
+
+static void
+on_perf_hud_toggled (gboolean enabled, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell->perf != NULL)
+    ha_perf_monitor_set_hud_visible (shell->perf, enabled);
+}
+
+static void
+on_open_apps (gpointer user_data)
+{
+  on_open_drawer ("apps", user_data);
 }
 
 static void
@@ -384,12 +460,7 @@ on_open_voice (gpointer user_data)
 static void
 on_open_settings (gpointer user_data)
 {
-  HaShellApp *shell = user_data;
-  note_user_activity (shell);
-  if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_SETTINGS)
-    ha_layer_overlay_hide (shell->overlay);
-  else
-    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_SETTINGS);
+  on_open_drawer ("settings", user_data);
 }
 
 static void
@@ -413,10 +484,12 @@ on_open_layout_picker (gpointer user_data)
 {
   HaShellApp *shell = user_data;
   note_user_activity (shell);
-  if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_LAYOUT_PICKER)
+  if (shell->overlay != NULL && ha_layer_overlay_get_mode (shell->overlay) != HA_OVERLAY_MODE_NONE)
     ha_layer_overlay_hide (shell->overlay);
-  else
-    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_LAYOUT_PICKER);
+  if (shell->dashboard != NULL) {
+    ha_layer_dashboard_set_edit_mode (shell->dashboard,
+                                      !ha_layer_dashboard_get_edit_mode (shell->dashboard));
+  }
 }
 
 static void
@@ -522,6 +595,38 @@ on_status_changed (gpointer user_data)
 }
 
 static void
+on_show_overlay_action (GSimpleAction *action,
+                        GVariant      *parameter,
+                        gpointer       user_data)
+{
+  HaShellApp *shell = user_data;
+  const char *name;
+  (void) action;
+  if (shell == NULL || shell->overlay == NULL || parameter == NULL)
+    return;
+  name = g_variant_get_string (parameter, NULL);
+  if (name == NULL || *name == '\0' || g_strcmp0 (name, "none") == 0 || g_strcmp0 (name, "hide") == 0) {
+    ha_layer_overlay_hide (shell->overlay);
+    return;
+  }
+  note_user_activity (shell);
+  if (g_strcmp0 (name, "voice") == 0)
+    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_VOICE);
+  else if (g_strcmp0 (name, "controls") == 0)
+    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_CONTROLS);
+  else if (g_strcmp0 (name, "layout-picker") == 0)
+    ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_LAYOUT_PICKER);
+  else if (g_strcmp0 (name, "drawer-media") == 0)
+    ha_layer_overlay_show_drawer (shell->overlay, "media");
+  else if (g_strcmp0 (name, "drawer-apps") == 0)
+    ha_layer_overlay_show_drawer (shell->overlay, "apps");
+  else if (g_strcmp0 (name, "drawer-settings") == 0)
+    ha_layer_overlay_show_drawer (shell->overlay, "settings");
+  else if (g_strcmp0 (name, "drawer") == 0)
+    ha_layer_overlay_show_drawer (shell->overlay, "devices");
+}
+
+static void
 on_brightness_changed (int brightness, gpointer user_data)
 {
   HaShellApp *shell = user_data;
@@ -538,12 +643,18 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   if (shell->topbar != NULL) {
     if (shell->windowed_host != NULL)
       gtk_window_present (shell->windowed_host);
-    else
-      gtk_window_present (ha_layer_topbar_get_window (shell->topbar));
+    else if (shell->dashboard != NULL)
+      gtk_window_present (ha_layer_dashboard_get_window (shell->dashboard));
     return;
   }
 
   load_theme_and_icons ();
+
+  {
+    g_autoptr (GSimpleAction) ov_act = g_simple_action_new ("show-overlay", G_VARIANT_TYPE_STRING);
+    g_signal_connect (ov_act, "activate", G_CALLBACK (on_show_overlay_action), shell);
+    g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (ov_act));
+  }
 
   shell->cancellable = g_cancellable_new ();
   shell->last_activity_us = g_get_monotonic_time ();
@@ -581,6 +692,11 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   ha_layer_dashboard_set_activity_callback (shell->dashboard, note_user_activity, shell);
   ha_layer_dashboard_set_layout_picker_callback (shell->dashboard, on_open_layout_picker, shell);
   ha_layer_dashboard_set_surface_tone_callback (shell->dashboard, sync_surface_tone, shell);
+  ha_layer_dashboard_set_drawer_callback (shell->dashboard, on_open_drawer, shell);
+  ha_layer_dashboard_set_model_callback (shell->dashboard, on_dashboard_model_changed, shell);
+  ha_layer_dashboard_set_motion_callback (shell->dashboard, on_dashboard_motion_active, shell);
+  ha_layer_overlay_set_perf_callback (shell->overlay, on_perf_hud_toggled, shell);
+  on_dashboard_model_changed (ha_layer_dashboard_get_model_root (shell->dashboard), shell);
   sync_surface_tone (shell);
   ha_layer_overlay_update_standby_info (shell->overlay,
                                         shell->weather_summary,
@@ -613,6 +729,14 @@ on_app_activate (GApplication *gapp, gpointer user_data)
     attach_power_key_controller (ha_layer_overlay_get_sheet_widget (shell->overlay), shell);
   }
 
+  shell->perf = ha_perf_monitor_new (
+    shell->windowed && shell->windowed_host != NULL
+      ? GTK_WIDGET (shell->windowed_host)
+      : GTK_WIDGET (ha_layer_dashboard_get_window (shell->dashboard)));
+  gtk_overlay_add_overlay (GTK_OVERLAY (ha_layer_dashboard_get_root_widget (shell->dashboard)),
+                           ha_perf_monitor_get_hud_widget (shell->perf));
+  ha_layer_overlay_sync_perf_hud (shell->overlay, ha_perf_monitor_get_hud_visible (shell->perf));
+
   shell->power_key = ha_power_key_new (450, on_power_key_event, shell);
   ha_power_key_start_evdev (shell->power_key);
 
@@ -625,6 +749,8 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   shell->clock_source_id = g_timeout_add_seconds (1, update_clock_tick, shell);
   shell->sys_source_id = g_timeout_add_seconds (20, update_sys_tick, shell);
   shell->idle_check_id = g_timeout_add_seconds (10, on_idle_check_tick, shell);
+  shell->usr1_source_id = g_unix_signal_add (SIGUSR1, on_sigusr1_step_face, shell);
+  shell->usr2_source_id = g_unix_signal_add (SIGUSR2, on_sigusr2_toggle_edit_mode, shell);
 }
 
 HaShellApp *
@@ -654,6 +780,8 @@ ha_shell_app_free (HaShellApp *shell)
   g_clear_handle_id (&shell->sys_source_id, g_source_remove);
   g_clear_handle_id (&shell->rotate_source_id, g_source_remove);
   g_clear_handle_id (&shell->idle_check_id, g_source_remove);
+  g_clear_handle_id (&shell->usr1_source_id, g_source_remove);
+  g_clear_handle_id (&shell->usr2_source_id, g_source_remove);
   if (shell->wallpaper != NULL && shell->wp_listener_id != 0)
     ha_wallpaper_remove_listener (shell->wallpaper, shell->wp_listener_id);
   g_clear_pointer (&shell->power_key, ha_power_key_free);
@@ -662,6 +790,7 @@ ha_shell_app_free (HaShellApp *shell)
     g_cancellable_cancel (shell->cancellable);
   g_clear_object (&shell->cancellable);
   g_clear_pointer (&shell->status_source, ha_status_source_free);
+  g_clear_pointer (&shell->perf, ha_perf_monitor_free);
   g_clear_pointer (&shell->overlay, ha_layer_overlay_free);
   g_clear_pointer (&shell->dashboard, ha_layer_dashboard_free);
   g_clear_pointer (&shell->topbar, ha_layer_topbar_free);

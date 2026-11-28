@@ -4,6 +4,7 @@
 #include "glass-icon.h"
 #include "ha-agent-client.h"
 #include "ha-i18n.h"
+#include "ha-type-scale.h"
 
 struct _HaSettingsView {
   GtkWidget *root;
@@ -37,11 +38,14 @@ struct _HaSettingsView {
   AdwActionRow *row_ha;
   AdwActionRow *row_voice;
   AdwActionRow *row_env;
+  AdwSwitchRow *perf_hud_row;
 
   HaSettingsActionFunc on_close;
   HaSettingsActionFunc on_preview_standby;
   HaSettingsActionFunc on_open_voice;
   HaSettingsActionFunc on_open_apps;
+  HaSettingsBoolFunc on_perf_hud_toggled;
+  gpointer perf_user_data;
   gpointer user_data;
 };
 
@@ -55,6 +59,16 @@ static const char *PAGE_NAMES[] = {
 
 static const int STANDBY_TIMEOUT_VALUES[] = { 0, 60, 120, 300, 600 };
 static const int PHOTO_ROTATE_VALUES[] = { 0, 60, 300, 900 };
+
+static void
+on_perf_hud_changed (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
+{
+  (void) obj;
+  (void) pspec;
+  if (s->syncing || s->on_perf_hud_toggled == NULL || s->perf_hud_row == NULL)
+    return;
+  s->on_perf_hud_toggled (adw_switch_row_get_active (s->perf_hud_row), s->perf_user_data);
+}
 
 static guint
 find_int_option (const int *vals, guint len, int target, guint fallback)
@@ -121,6 +135,16 @@ on_refresh_ha_clicked (GtkButton *btn, HaSettingsView *s)
 }
 
 static void
+set_settings_metric_label (GtkLabel *lbl, const char *raw)
+{
+  g_autofree char *markup = NULL;
+  if (lbl == NULL)
+    return;
+  markup = ha_type_format_metric_markup (raw, 66, 2500);
+  gtk_label_set_markup (lbl, markup);
+}
+
+static void
 on_bright_changed (GtkRange *range, HaSettingsView *s)
 {
   int v;
@@ -129,7 +153,7 @@ on_bright_changed (GtkRange *range, HaSettingsView *s)
     return;
   v = (int) gtk_range_get_value (range);
   txt = g_strdup_printf ("%d%%", v);
-  gtk_label_set_text (s->bright_val, txt);
+  set_settings_metric_label (s->bright_val, txt);
   if (s->dbus_compat != NULL)
     ha_dbus_compat_set_brightness (s->dbus_compat, v);
 }
@@ -172,7 +196,7 @@ on_bento_layout_changed (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
   if (s->syncing || s->wallpaper == NULL)
     return;
   sel = gtk_drop_down_get_selected (GTK_DROP_DOWN (obj));
-  ha_wallpaper_set_bento_layout (s->wallpaper, (HaBentoLayout) MIN (sel, 3u));
+  ha_wallpaper_set_bento_layout (s->wallpaper, (HaBentoLayout) MIN (sel, 5u));
   ha_wallpaper_save_prefs (s->wallpaper);
 }
 
@@ -184,7 +208,7 @@ on_standby_style_changed (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
   if (s->syncing || s->wallpaper == NULL)
     return;
   sel = gtk_drop_down_get_selected (GTK_DROP_DOWN (obj));
-  ha_wallpaper_set_standby_style (s->wallpaper, (HaStandbyStyle) MIN (sel, 2u));
+  ha_wallpaper_set_standby_style (s->wallpaper, (HaStandbyStyle) MIN (sel, 4u));
   ha_wallpaper_save_prefs (s->wallpaper);
 }
 
@@ -535,10 +559,13 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_preferences_group_set_title (ADW_PREFERENCES_GROUP (grp), zh ? "屏幕与待机" : "Display & Standby");
 
     GtkWidget *r_bright = adw_action_row_new ();
-    GtkWidget *b_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *b_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
     s->bright_scale = GTK_SCALE (gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 5, 100, 1));
     gtk_widget_set_size_request (GTK_WIDGET (s->bright_scale), 200, -1);
+    gtk_widget_add_css_class (GTK_WIDGET (s->bright_scale), "hv-cc-slider");
     s->bright_val = GTK_LABEL (gtk_label_new ("75%"));
+    gtk_widget_add_css_class (GTK_WIDGET (s->bright_val), "hv-cc-bright-val");
+    set_settings_metric_label (s->bright_val, "75%");
     g_signal_connect (s->bright_scale, "value-changed", G_CALLBACK (on_bright_changed), s);
     gtk_box_append (GTK_BOX (b_box), GTK_WIDGET (s->bright_scale));
     gtk_box_append (GTK_BOX (b_box), GTK_WIDGET (s->bright_val));
@@ -569,6 +596,8 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
       zh ? "明亮九宫格" : "Home Grid",
       zh ? "光影时钟相册" : "Photo Clock",
       zh ? "极简无边框" : "Borderless Modular",
+      zh ? "立体光影时钟" : "Fade Clock",
+      zh ? "月历日程" : "Calendar",
       NULL,
     };
     GtkWidget *r_bento = adw_action_row_new ();
@@ -579,7 +608,14 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_action_row_add_suffix (ADW_ACTION_ROW (r_bento), GTK_WIDGET (s->bento_layout_dropdown));
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), r_bento);
 
-    const char *styles[] = { zh ? "极简时钟" : "Minimal", zh ? "大字排版" : "Editorial", zh ? "照片画框" : "Photo Frame", NULL };
+    const char *styles[] = {
+      zh ? "极简时钟" : "Minimal",
+      zh ? "大字排版" : "Editorial",
+      zh ? "照片画框" : "Photo Frame",
+      zh ? "立体指针" : "Fade Analog",
+      zh ? "双行巨字" : "Stacked Digital",
+      NULL,
+    };
     GtkWidget *r_style = adw_action_row_new ();
     s->standby_dropdown = GTK_DROP_DOWN (gtk_drop_down_new_from_strings (styles));
     gtk_widget_set_valign (GTK_WIDGET (s->standby_dropdown), GTK_ALIGN_CENTER);
@@ -741,6 +777,14 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_action_row_add_suffix (ADW_ACTION_ROW (r_apps), bapps);
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), r_apps);
 
+    s->perf_hud_row = ADW_SWITCH_ROW (adw_switch_row_new ());
+    adw_preferences_row_set_title (ADW_PREFERENCES_ROW (s->perf_hud_row),
+                                   zh ? "性能监控 HUD (FPS / 帧耗时)" : "Performance HUD (FPS & Frame Time)");
+    adw_action_row_set_subtitle (ADW_ACTION_ROW (s->perf_hud_row),
+                                 zh ? "实时显示 GSK GPU 渲染器与帧率指标" : "Show live GSK GPU renderer and frame timing pill");
+    g_signal_connect (s->perf_hud_row, "notify::active", G_CALLBACK (on_perf_hud_changed), s);
+    adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), GTK_WIDGET (s->perf_hud_row));
+
     gtk_box_append (GTK_BOX (box), grp);
     gtk_stack_add_named (s->content_stack, wrap_scroll_page (box), "about");
   }
@@ -816,7 +860,7 @@ ha_settings_view_sync_brightness (HaSettingsView *s, int brightness)
   s->syncing = TRUE;
   gtk_range_set_value (GTK_RANGE (s->bright_scale), CLAMP (brightness, 0, 100));
   txt = g_strdup_printf ("%d%%", CLAMP (brightness, 0, 100));
-  gtk_label_set_text (s->bright_val, txt);
+  set_settings_metric_label (s->bright_val, txt);
   s->syncing = FALSE;
 }
 
@@ -833,4 +877,25 @@ ha_settings_view_update_status (HaSettingsView *s, const HaStatusModel *model)
     adw_action_row_set_subtitle (s->row_voice, model->voice.summary);
   if (model->environment.summary)
     adw_action_row_set_subtitle (s->row_env, model->environment.summary);
+}
+
+void
+ha_settings_view_set_perf_callback (HaSettingsView     *s,
+                                    HaSettingsBoolFunc  callback,
+                                    gpointer            user_data)
+{
+  if (s == NULL)
+    return;
+  s->on_perf_hud_toggled = callback;
+  s->perf_user_data = user_data;
+}
+
+void
+ha_settings_view_sync_perf_hud (HaSettingsView *s, gboolean enabled)
+{
+  if (s == NULL || s->perf_hud_row == NULL)
+    return;
+  s->syncing = TRUE;
+  adw_switch_row_set_active (s->perf_hud_row, !!enabled);
+  s->syncing = FALSE;
 }

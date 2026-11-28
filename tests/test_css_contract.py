@@ -50,9 +50,13 @@ assert re.search(r"\.hv-dock-inner\s*\{[^}]*padding:\s*12px;", css, re.DOTALL)
 assert re.search(r"\.hv-dock-btn\s*\{[^}]*background:\s*transparent;", css, re.DOTALL)
 glass_h = (ROOT / "src" / "glass-card.h").read_text(encoding="utf-8")
 assert "HA_RADIUS_DOCK          22.0" in glass_h
+assert "HA_RADIUS_OUTER         34.0" in glass_h
+assert "HA_RADIUS_INNER         20.0" in glass_h
 assert "HA_RADIUS_ICON_SHORTCUT 14.0" in glass_h
 assert "HA_RADIUS_ICON_DOCK     12.0" in glass_h
 assert "ha_cairo_smooth_rounded_rect" in glass_h
+assert "ha_cairo_smooth_rounded_rect_corners" in glass_h
+assert "ha_glass_wrap_corners" in glass_h
 glass_icon_c = (ROOT / "src" / "glass-icon.c").read_text(encoding="utf-8")
 assert "ha_cairo_smooth_rounded_rect" in glass_icon_c
 dash_src = (ROOT / "src" / "layer-dashboard.c").read_text(encoding="utf-8")
@@ -71,20 +75,48 @@ assert "hv-media-accent" in glass_card_c
 assert "hv-voice-accent" in glass_card_c
 assert "cairo_paint (cr);" in glass_card_c
 assert "cairo_paint_with_alpha" not in glass_card_c
-assert "hv-dock-glass" in dash_src
+assert "gtk_snapshot_append_texture" in glass_card_c
 assert "hv-voice-accent" in dash_src
+assert "ha_motion_stage_new" in dash_src
+assert "ha_wallpaper_get_base_texture" in dash_src
 wallpaper_h = (ROOT / "src" / "wallpaper.h").read_text(encoding="utf-8")
 assert "ha_wallpaper_get_deep_glass_surface" in wallpaper_h
+assert "ha_wallpaper_get_glass_texture" in wallpaper_h
 assert "ha_wallpaper_is_bedside_hours" in wallpaper_h
 assert "HA_BENTO_LAYOUT_HOME_FOCUS" in wallpaper_h
+assert "HA_BENTO_LAYOUT_CLOCK_STUDIO" in wallpaper_h
+assert "HA_BENTO_LAYOUT_CALENDAR" in wallpaper_h
+assert "HA_STANDBY_STYLE_ANALOG_FADE" in wallpaper_h
+assert "HA_STANDBY_STYLE_DIGITAL_STACKED" in wallpaper_h
 assert "ha_wallpaper_get_bento_layout" in wallpaper_h
+spring_h = (ROOT / "core" / "ha-spring.h").read_text(encoding="utf-8")
+assert "ha_spring_step" in spring_h
+assert "ha_rubber_band" in spring_h
+perf_h = (ROOT / "src" / "perf-monitor.h").read_text(encoding="utf-8")
+assert "HaPerfMonitor" in perf_h
 overlay_h = (ROOT / "src" / "layer-overlay.h").read_text(encoding="utf-8")
 assert "HA_OVERLAY_MODE_LAYOUT_PICKER" in overlay_h
+assert "HA_OVERLAY_MODE_DRAWER" in overlay_h
 assert "ha_cairo_paint_progressive_blur" in dash_src
 overlay_c = (ROOT / "src" / "layer-overlay.c").read_text(encoding="utf-8")
 assert "ha_cairo_paint_progressive_blur" in overlay_c
+assert "font-variation-settings" in css
+assert "Roboto Flex" in css
+type_scale_h = (ROOT / "core" / "ha-type-scale.h").read_text(encoding="utf-8")
+assert "ha_type_scale_compute_tile" in type_scale_h
+assert "ha_type_format_metric_markup" in type_scale_h
+assert "pango_font_description_set_variations" in dash_src
+analog_c = (ROOT / "src" / "analog-clock.c").read_text(encoding="utf-8")
+assert "pango_font_description_set_variations" in analog_c
+cal_c = (ROOT / "src" / "calendar-view.c").read_text(encoding="utf-8")
+assert "pango_font_description_set_variations" in cal_c
+
 for token in (
     ".standby-bedside",
+    ".standby-analog-fade",
+    ".standby-digital-stacked",
+    ".hv-standby-stack-hh",
+    ".hv-standby-stack-mm",
     ".hv-standby-info-pill",
     ".hv-state-badge",
     ".hv-huge-pwr-btn",
@@ -93,13 +125,34 @@ for token in (
     ".hv-thermostat-temp",
     ".hv-pastel-tile",
     ".hv-modular-light",
+    ".hv-clock-digital-hh",
+    ".hv-clock-digital-mm",
+    ".hv-cal-day-hero",
+    ".hv-cal-progress",
     ".ha-light-surface",
+    ".hv-drawer-sheet",
+    ".hv-cc-sheet",
+    ".hv-sheet-handle",
+    ".hv-cc-status-strip",
+    ".hv-face-indicator-pill",
+    ".hv-perf-hud",
+    ".hv-overlay-inner",
+    ".hv-sheet-close-btn",
+    ".hv-voice-phase-pill",
+    ".hv-voice-transcript",
+    ".hv-voice-dock",
+    ".hv-cc-slider",
+    ".hv-cc-tile",
+    ".hv-device-hero",
 ):
-    assert token in css, f"Missing Huge Bento / StandBy CSS class {token}"
+    assert token in css, f"Missing Huge Bento / StandBy / HomeView CSS class {token}"
+assert "ha_type_format_metric_markup" in overlay_c
 assert "hv-glass-circle" in glass_card_c
 assert "hv-pastel-tile" in glass_card_c
 assert "ha_analog_clock_new" in dash_src
+assert "ha_calendar_view_new" in dash_src
 assert (ROOT / "src" / "analog-clock.c").is_file()
+assert (ROOT / "src" / "calendar-view.c").is_file()
 
 # Layer-shell exclusive zone contract:
 # - topbar reserves its height so normal Wayland apps never sit under the status bar
