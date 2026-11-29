@@ -253,7 +253,7 @@ static void
 on_night_audio_clicked (GtkButton *btn, HaSettingsView *s)
 {
   (void) btn;
-  post_endpoint (s, "/voice/audio/night/toggle");
+  post_endpoint (s, "/api/v1/voice/audio/night/toggle");
 }
 
 static void
@@ -262,7 +262,7 @@ on_sleep_clicked (GtkButton *btn, HaSettingsView *s)
   (void) btn;
   if (s->dbus_compat != NULL)
     ha_dbus_compat_lock (s->dbus_compat);
-  post_endpoint (s, "/display/off");
+  post_endpoint (s, "/api/v1/display/off");
 }
 
 static void
@@ -277,21 +277,21 @@ static void
 on_mute_clicked (GtkButton *btn, HaSettingsView *s)
 {
   (void) btn;
-  post_endpoint (s, "/voice/audio/mute/toggle");
+  post_endpoint (s, "/api/v1/voice/audio/mute/toggle");
 }
 
 static void
 on_vol_down_clicked (GtkButton *btn, HaSettingsView *s)
 {
   (void) btn;
-  post_endpoint (s, "/voice/audio/volume/down");
+  post_endpoint (s, "/api/v1/voice/audio/volume/down");
 }
 
 static void
 on_vol_up_clicked (GtkButton *btn, HaSettingsView *s)
 {
   (void) btn;
-  post_endpoint (s, "/voice/audio/volume/up");
+  post_endpoint (s, "/api/v1/voice/audio/volume/up");
 }
 
 static void

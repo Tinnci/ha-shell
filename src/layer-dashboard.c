@@ -8,6 +8,7 @@
 #include "ha-dashboard-model.h"
 #include "ha-i18n.h"
 #include "ha-spring.h"
+#include "ha-status-source.h"
 #include "ha-type-scale.h"
 #include "motion-stage.h"
 
@@ -156,6 +157,8 @@ ha_backdrop_widget_init (HaBackdropWidget *self)
   GtkLabel *weather_m_cond;                         \
   GtkLabel *weather_m_hum;                          \
   GtkLabel *weather_m_aqi;                          \
+  GtkWidget *weather_sep;                           \
+  GtkWidget *weather_aqi_sep;                       \
   GtkWidget *analog_clock;                          \
   GtkLabel *clock_hh;                               \
   GtkLabel *clock_mm;                               \
@@ -179,6 +182,10 @@ ha_backdrop_widget_init (HaBackdropWidget *self)
   GtkWidget *home_dot;                              \
   GtkLabel *home_temp;                              \
   GtkLabel *home_hum;                               \
+  GtkLabel *home_target;                            \
+  GtkWidget *home_hum_box;                          \
+  GtkLabel *home_room_tag;                          \
+  GtkWidget *env_sep;                               \
   MiniQuickTile home_minis[4];                      \
   int mini_count;                                   \
   gboolean skip_media_climate_in_minis;             \
@@ -257,14 +264,19 @@ struct _HaLayerDashboard {
   char *last_voice_summary;
 
   GFileMonitor *monitor;
+  char *watch_dir;
+  char *watch_basename;
+  guint sync_timer_id;
   GCancellable *cancellable;
   HaDashboardModel *model;
   char *path;
   gint64 file_mtime_sec;
   gint64 file_mtime_nsec;
   gint64 file_size;
+  guint64 file_ino;
   gboolean file_seen;
   gboolean available;
+  gboolean ha_live;
 
   HaDashboardOverlayAction on_open_controls;
   HaDashboardOverlayAction on_open_apps;
@@ -1326,6 +1338,16 @@ on_dash_capture_event (GtkEventControllerLegacy *ctrl,
 }
 
 static gboolean
+file_matches_name (GFile *file, const char *expected)
+{
+  g_autofree char *name = NULL;
+  if (file == NULL || expected == NULL || *expected == '\0')
+    return FALSE;
+  name = g_file_get_basename (file);
+  return g_strcmp0 (name, expected) == 0;
+}
+
+static gboolean
 reload_dashboard_debounced_cb (gpointer user_data)
 {
   HaLayerDashboard *dash = user_data;
@@ -1341,16 +1363,90 @@ on_dashboard_dir_changed (GFileMonitor      *monitor,
                           GFileMonitorEvent  event_type,
                           HaLayerDashboard  *dash)
 {
-  g_autofree char *name = NULL;
+  const char *expected;
   (void) monitor;
-  (void) other_file;
-  (void) event_type;
 
-  name = file != NULL ? g_file_get_basename (file) : NULL;
-  if (name == NULL || g_strcmp0 (name, "dashboard.json") == 0) {
+  if (dash == NULL || !ha_status_source_monitor_event_should_refresh (event_type))
+    return;
+
+  expected = (dash->watch_basename != NULL && *dash->watch_basename != '\0')
+    ? dash->watch_basename
+    : "dashboard.json";
+  if ((file == NULL && other_file == NULL) ||
+      file_matches_name (file, expected) ||
+      file_matches_name (other_file, expected)) {
     g_clear_handle_id (&dash->reload_timer_id, g_source_remove);
     dash->reload_timer_id = g_timeout_add (80, reload_dashboard_debounced_cb, dash);
   }
+}
+
+static void
+ensure_dashboard_monitor (HaLayerDashboard *dash)
+{
+  g_autofree char *resolved = NULL;
+  g_autofree char *dir_path = NULL;
+  g_autofree char *base = NULL;
+  g_autoptr (GFile) dir = NULL;
+
+  if (dash == NULL || dash->path == NULL || *dash->path == '\0')
+    return;
+
+  resolved = ha_status_source_resolve_watch_path (dash->path);
+  dir_path = g_path_get_dirname (resolved);
+  base = g_path_get_basename (resolved);
+  if (dash->monitor != NULL &&
+      g_strcmp0 (dash->watch_dir, dir_path) == 0 &&
+      g_strcmp0 (dash->watch_basename, base) == 0)
+    return;
+
+  if (dash->monitor != NULL) {
+    g_signal_handlers_disconnect_by_data (dash->monitor, dash);
+    g_file_monitor_cancel (dash->monitor);
+    g_clear_object (&dash->monitor);
+  }
+  g_free (dash->watch_dir);
+  dash->watch_dir = g_steal_pointer (&dir_path);
+  g_free (dash->watch_basename);
+  dash->watch_basename = g_steal_pointer (&base);
+
+  dir = g_file_new_for_path (dash->watch_dir);
+  dash->monitor = g_file_monitor_directory (dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
+  if (dash->monitor != NULL)
+    g_signal_connect (dash->monitor, "changed", G_CALLBACK (on_dashboard_dir_changed), dash);
+}
+
+static void schedule_dashboard_sync_timer (HaLayerDashboard *dash);
+
+static gboolean
+dashboard_sync_timer_cb (gpointer user_data)
+{
+  HaLayerDashboard *dash = user_data;
+  const char *configured = g_getenv ("KUKUI_DASHBOARD_FILE");
+
+  dash->sync_timer_id = 0;
+  if (configured == NULL || *configured == '\0') {
+    g_autofree char *preferred = ha_status_source_resolve_runtime_path (NULL, "dashboard.json");
+    if (g_strcmp0 (preferred, dash->path) != 0) {
+      g_free (dash->path);
+      dash->path = g_steal_pointer (&preferred);
+      dash->file_seen = FALSE;
+    }
+  }
+  ensure_dashboard_monitor (dash);
+  ha_layer_dashboard_refresh (dash);
+  schedule_dashboard_sync_timer (dash);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+schedule_dashboard_sync_timer (HaLayerDashboard *dash)
+{
+  guint interval_s;
+  if (dash == NULL)
+    return;
+  g_clear_handle_id (&dash->sync_timer_id, g_source_remove);
+  interval_s = (dash->available && dash->ha_live) ? 30 : 2;
+  dash->sync_timer_id = g_timeout_add_seconds (interval_s, dashboard_sync_timer_cb, dash);
 }
 
 static GtkLabel *
@@ -1557,7 +1653,7 @@ make_hv_weather_tile (HaLayerDashboard *dash,
                       double            r_bl)
 {
   gboolean zh = ha_i18n_language_is_zh ();
-  GtkWidget *inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  GtkWidget *inner = gtk_box_new (GTK_ORIENTATION_VERTICAL, 5);
   GtkWidget *top = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
   GtkWidget *bot = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 6);
   GtkWidget *wrap;
@@ -1571,29 +1667,31 @@ make_hv_weather_tile (HaLayerDashboard *dash,
   dash->weather_icon = GTK_IMAGE (gtk_image_new_from_icon_name ("kukui-weather-sunny-symbolic"));
   gtk_image_set_pixel_size (dash->weather_icon, 20);
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_icon), "hv-tile-glyph");
-  dash->weather_loc = GTK_LABEL (gtk_label_new (zh ? "天气" : "Weather"));
+  dash->weather_loc = GTK_LABEL (gtk_label_new (zh ? "室外天气" : "Weather"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_loc), "hv-tile-sub");
   gtk_box_append (GTK_BOX (top), GTK_WIDGET (dash->weather_icon));
   gtk_box_append (GTK_BOX (top), GTK_WIDGET (dash->weather_loc));
 
-  dash->weather_temp = make_center_label ("--°", "hv-tile-temp", PANGO_ELLIPSIZE_END, FALSE);
+  dash->weather_temp = make_center_label ("--°", "hv-tile-temp", PANGO_ELLIPSIZE_NONE, FALSE);
 
   gtk_widget_set_halign (bot, GTK_ALIGN_CENTER);
   dash->weather_m_cond = GTK_LABEL (gtk_label_new ("--"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_m_cond), "hv-tile-sub");
   dash->weather_m_hum = GTK_LABEL (gtk_label_new ("--%"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_m_hum), "hv-tile-sub");
-  {
-    GtkWidget *sep = gtk_label_new ("·");
-    gtk_widget_add_css_class (sep, "hv-tile-sub");
-    gtk_box_append (GTK_BOX (bot), GTK_WIDGET (dash->weather_m_cond));
-    gtk_box_append (GTK_BOX (bot), sep);
-    gtk_box_append (GTK_BOX (bot), GTK_WIDGET (dash->weather_m_hum));
-  }
+  dash->weather_sep = gtk_label_new ("·");
+  gtk_widget_add_css_class (dash->weather_sep, "hv-tile-sub");
+  gtk_box_append (GTK_BOX (bot), GTK_WIDGET (dash->weather_m_cond));
+  gtk_box_append (GTK_BOX (bot), dash->weather_sep);
+  gtk_box_append (GTK_BOX (bot), GTK_WIDGET (dash->weather_m_hum));
+
+  dash->weather_hint = make_center_label ("", "hv-weather-hint-compact", PANGO_ELLIPSIZE_END, FALSE);
+  gtk_widget_set_visible (GTK_WIDGET (dash->weather_hint), FALSE);
 
   gtk_box_append (GTK_BOX (inner), top);
   gtk_box_append (GTK_BOX (inner), GTK_WIDGET (dash->weather_temp));
   gtk_box_append (GTK_BOX (inner), bot);
+  gtk_box_append (GTK_BOX (inner), GTK_WIDGET (dash->weather_hint));
 
   wrap = ha_glass_wrap_corners (dash->wallpaper, dash->root_overlay,
                                 r_tl, r_tr, r_br, r_bl, inner);
@@ -1886,10 +1984,16 @@ build_bento_gallery (HaLayerDashboard *dash)
   gtk_image_set_pixel_size (dash->weather_icon, 20);
   dash->weather_temp = GTK_LABEL (gtk_label_new ("--°"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_temp), "hv-room-inline-val");
+  dash->weather_m_cond = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (dash->weather_m_cond), "hv-tile-sub");
+  dash->env_sep = gtk_label_new ("·");
+  gtk_widget_add_css_class (dash->env_sep, "hv-tile-sub");
+  dash->home_room_tag = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (dash->home_room_tag), "hv-room-tag");
   dash->home_temp = GTK_LABEL (gtk_label_new ("--°"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->home_temp), "hv-room-inline-val");
   dash->home_hum = GTK_LABEL (gtk_label_new ("--%"));
-  gtk_widget_add_css_class (GTK_WIDGET (dash->home_hum), "hv-room-inline-val");
+  gtk_widget_add_css_class (GTK_WIDGET (dash->home_hum), "hv-tile-sub");
   dash->home_dot = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_size_request (dash->home_dot, 8, 8);
   gtk_widget_set_valign (dash->home_dot, GTK_ALIGN_CENTER);
@@ -1897,8 +2001,10 @@ build_bento_gallery (HaLayerDashboard *dash)
 
   gtk_box_append (GTK_BOX (env_pill), dash->home_dot);
   gtk_box_append (GTK_BOX (env_pill), GTK_WIDGET (dash->weather_icon));
+  gtk_box_append (GTK_BOX (env_pill), GTK_WIDGET (dash->weather_m_cond));
   gtk_box_append (GTK_BOX (env_pill), GTK_WIDGET (dash->weather_temp));
-  gtk_box_append (GTK_BOX (env_pill), gtk_label_new ("·"));
+  gtk_box_append (GTK_BOX (env_pill), dash->env_sep);
+  gtk_box_append (GTK_BOX (env_pill), GTK_WIDGET (dash->home_room_tag));
   gtk_box_append (GTK_BOX (env_pill), GTK_WIDGET (dash->home_temp));
   gtk_box_append (GTK_BOX (env_pill), GTK_WIDGET (dash->home_hum));
   g_signal_connect (view_home_tap, "released", G_CALLBACK (on_view_home_released), dash);
@@ -2115,13 +2221,18 @@ build_bento_clock_studio (HaLayerDashboard *dash)
   gtk_widget_set_size_request (dash->home_dot, 8, 8);
   gtk_widget_set_valign (dash->home_dot, GTK_ALIGN_CENTER);
   gtk_widget_add_css_class (dash->home_dot, "ha-status-dot");
+  dash->env_sep = gtk_label_new ("·");
+  gtk_widget_add_css_class (dash->env_sep, "hv-tile-sub");
+  dash->home_room_tag = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (dash->home_room_tag), "hv-room-tag");
   dash->home_temp = GTK_LABEL (gtk_label_new ("--°"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->home_temp), "hv-tile-sub");
   dash->home_hum = GTK_LABEL (gtk_label_new ("--%"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->home_hum), "hv-tile-sub");
   gtk_box_append (GTK_BOX (wx_room), dash->home_dot);
   gtk_box_append (GTK_BOX (wx_room), GTK_WIDGET (dash->weather_m_cond));
-  gtk_box_append (GTK_BOX (wx_room), gtk_label_new ("·"));
+  gtk_box_append (GTK_BOX (wx_room), dash->env_sep);
+  gtk_box_append (GTK_BOX (wx_room), GTK_WIDGET (dash->home_room_tag));
   gtk_box_append (GTK_BOX (wx_room), GTK_WIDGET (dash->home_temp));
   gtk_box_append (GTK_BOX (wx_room), GTK_WIDGET (dash->home_hum));
   gtk_box_append (GTK_BOX (wx_col), wx_top);
@@ -2242,6 +2353,10 @@ build_bento_calendar (HaLayerDashboard *dash)
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_temp), "hv-room-inline-val");
   dash->weather_m_cond = GTK_LABEL (gtk_label_new ("--"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_m_cond), "hv-tile-sub");
+  dash->env_sep = gtk_label_new ("·");
+  gtk_widget_add_css_class (dash->env_sep, "hv-tile-sub");
+  dash->home_room_tag = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (dash->home_room_tag), "hv-room-tag");
   dash->home_temp = GTK_LABEL (gtk_label_new ("--°"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->home_temp), "hv-room-inline-val");
   dash->home_hum = GTK_LABEL (gtk_label_new ("--%"));
@@ -2250,7 +2365,8 @@ build_bento_calendar (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (brief_metrics), GTK_WIDGET (dash->weather_icon));
   gtk_box_append (GTK_BOX (brief_metrics), GTK_WIDGET (dash->weather_temp));
   gtk_box_append (GTK_BOX (brief_metrics), GTK_WIDGET (dash->weather_m_cond));
-  gtk_box_append (GTK_BOX (brief_metrics), gtk_label_new ("·"));
+  gtk_box_append (GTK_BOX (brief_metrics), dash->env_sep);
+  gtk_box_append (GTK_BOX (brief_metrics), GTK_WIDGET (dash->home_room_tag));
   gtk_box_append (GTK_BOX (brief_metrics), GTK_WIDGET (dash->home_temp));
   gtk_box_append (GTK_BOX (brief_metrics), GTK_WIDGET (dash->home_hum));
 
@@ -2349,23 +2465,38 @@ build_bento_classic (HaLayerDashboard *dash)
   /* (2,0) Borderless Weather */
   gtk_widget_set_valign (weather_col, GTK_ALIGN_CENTER);
   dash->weather_loc = make_label (zh ? "室外天气" : "Outdoor Weather", "hv-mod-caption", PANGO_ELLIPSIZE_END, FALSE);
-  dash->weather_temp = make_label ("--°", "hv-mod-big-num", PANGO_ELLIPSIZE_END, FALSE);
+  dash->weather_temp = make_label ("--°", "hv-mod-big-num", PANGO_ELLIPSIZE_NONE, FALSE);
   dash->weather_icon = GTK_IMAGE (gtk_image_new_from_icon_name ("kukui-weather-sunny-symbolic"));
   gtk_image_set_pixel_size (dash->weather_icon, 20);
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_icon), "hv-mod-sub");
   dash->weather_m_cond = GTK_LABEL (gtk_label_new ("--"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_m_cond), "hv-mod-sub");
+  dash->weather_sep = gtk_label_new ("·");
+  gtk_widget_add_css_class (dash->weather_sep, "hv-mod-sub");
   dash->weather_m_hum = GTK_LABEL (gtk_label_new ("--%"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->weather_m_hum), "hv-mod-sub");
+  dash->weather_aqi_sep = gtk_label_new ("·");
+  gtk_widget_add_css_class (dash->weather_aqi_sep, "hv-mod-sub");
+  dash->weather_m_aqi = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (dash->weather_m_aqi), "hv-mod-sub");
+  gtk_widget_set_visible (dash->weather_aqi_sep, FALSE);
+  gtk_widget_set_visible (GTK_WIDGET (dash->weather_m_aqi), FALSE);
   dash->weather_hint = make_label ("", "hv-mod-sub", PANGO_ELLIPSIZE_END, FALSE);
   gtk_box_append (GTK_BOX (w_row), GTK_WIDGET (dash->weather_icon));
   gtk_box_append (GTK_BOX (w_row), GTK_WIDGET (dash->weather_m_cond));
-  gtk_box_append (GTK_BOX (w_row), gtk_label_new ("·"));
+  gtk_box_append (GTK_BOX (w_row), dash->weather_sep);
   gtk_box_append (GTK_BOX (w_row), GTK_WIDGET (dash->weather_m_hum));
+  gtk_box_append (GTK_BOX (w_row), dash->weather_aqi_sep);
+  gtk_box_append (GTK_BOX (w_row), GTK_WIDGET (dash->weather_m_aqi));
   gtk_box_append (GTK_BOX (weather_col), GTK_WIDGET (dash->weather_loc));
   gtk_box_append (GTK_BOX (weather_col), GTK_WIDGET (dash->weather_temp));
   gtk_box_append (GTK_BOX (weather_col), w_row);
   gtk_box_append (GTK_BOX (weather_col), GTK_WIDGET (dash->weather_hint));
+  {
+    GtkGesture *wx_tap = gtk_gesture_click_new ();
+    g_signal_connect (wx_tap, "released", G_CALLBACK (on_view_home_released), dash);
+    gtk_widget_add_controller (weather_col, GTK_EVENT_CONTROLLER (wx_tap));
+  }
   gtk_grid_attach (GTK_GRID (grid), weather_col, 2, 0, 1, 1);
 
   /* (0,1) Borderless Media / Now Playing */
@@ -2401,15 +2532,19 @@ build_bento_classic (HaLayerDashboard *dash)
   gtk_box_append (GTK_BOX (room_top), dash->home_dot);
   gtk_box_append (GTK_BOX (room_top), GTK_WIDGET (dash->home_title));
 
-  dash->home_temp = make_label ("--°", "hv-mod-big-num", PANGO_ELLIPSIZE_END, FALSE);
+  dash->home_temp = make_label ("--°", "hv-mod-big-num", PANGO_ELLIPSIZE_NONE, FALSE);
   dash->home_hum = GTK_LABEL (gtk_label_new ("--%"));
   gtk_widget_add_css_class (GTK_WIDGET (dash->home_hum), "hv-mod-sub");
+  dash->home_hum_box = room_bot;
   gtk_box_append (GTK_BOX (room_bot), GTK_WIDGET (make_label (zh ? "相对湿度" : "Humidity", "hv-mod-sub", PANGO_ELLIPSIZE_NONE, FALSE)));
   gtk_widget_set_hexpand (gtk_widget_get_first_child (room_bot), FALSE);
   gtk_box_append (GTK_BOX (room_bot), GTK_WIDGET (dash->home_hum));
+  dash->home_target = make_label ("", "hv-mod-sub", PANGO_ELLIPSIZE_END, FALSE);
+  gtk_widget_set_visible (GTK_WIDGET (dash->home_target), FALSE);
   gtk_box_append (GTK_BOX (room_col), room_top);
   gtk_box_append (GTK_BOX (room_col), GTK_WIDGET (dash->home_temp));
   gtk_box_append (GTK_BOX (room_col), room_bot);
+  gtk_box_append (GTK_BOX (room_col), GTK_WIDGET (dash->home_target));
   g_signal_connect (room_tap, "released", G_CALLBACK (on_view_home_released), dash);
   gtk_widget_add_controller (room_col, GTK_EVENT_CONTROLLER (room_tap));
   gtk_grid_attach (GTK_GRID (grid), room_col, 1, 1, 1, 1);
@@ -2728,9 +2863,6 @@ ha_layer_dashboard_new (GtkApplication             *app,
                         gpointer                    user_data)
 {
   HaLayerDashboard *dash = g_new0 (HaLayerDashboard, 1);
-  const char *configured = g_getenv ("KUKUI_DASHBOARD_FILE");
-  g_autofree char *parent = NULL;
-  g_autoptr (GFile) dir = NULL;
   GtkWidget *fg_box, *dots_box, *indicator;
   HaBackdropWidget *bd;
 
@@ -2746,9 +2878,7 @@ ha_layer_dashboard_new (GtkApplication             *app,
   dash->on_open_wallpaper = on_open_wallpaper;
   dash->on_summary = on_summary;
   dash->user_data = user_data;
-  dash->path = (configured != NULL && *configured != '\0')
-    ? g_strdup (configured)
-    : g_build_filename (g_get_user_state_dir (), "kukui-display", "dashboard.json", NULL);
+  dash->path = ha_status_source_resolve_runtime_path ("KUKUI_DASHBOARD_FILE", "dashboard.json");
 
   dash->window = GTK_WINDOW (gtk_application_window_new (app));
   gtk_window_set_title (dash->window, "ha-shell-dashboard");
@@ -2893,14 +3023,10 @@ ha_layer_dashboard_new (GtkApplication             *app,
     gtk_window_present (dash->window);
   }
 
-  parent = g_path_get_dirname (dash->path);
-  dir = g_file_new_for_path (parent);
-  dash->monitor = g_file_monitor_directory (dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
-  if (dash->monitor != NULL)
-    g_signal_connect (dash->monitor, "changed", G_CALLBACK (on_dashboard_dir_changed), dash);
-
+  ensure_dashboard_monitor (dash);
   ha_layer_dashboard_refresh (dash);
   rebuild_bento_layout (dash);
+  schedule_dashboard_sync_timer (dash);
   return dash;
 }
 
@@ -2913,13 +3039,18 @@ ha_layer_dashboard_free (HaLayerDashboard *dash)
   g_clear_handle_id (&dash->face_indicator_timer_id, g_source_remove);
   g_clear_handle_id (&dash->save_prefs_timer_id, g_source_remove);
   g_clear_handle_id (&dash->reload_timer_id, g_source_remove);
+  g_clear_handle_id (&dash->sync_timer_id, g_source_remove);
   if (dash->wallpaper != NULL && dash->wp_listener_id != 0)
     ha_wallpaper_remove_listener (dash->wallpaper, dash->wp_listener_id);
   if (dash->cancellable != NULL)
     g_cancellable_cancel (dash->cancellable);
-  if (dash->monitor != NULL)
+  if (dash->monitor != NULL) {
+    g_signal_handlers_disconnect_by_data (dash->monitor, dash);
     g_file_monitor_cancel (dash->monitor);
+  }
   g_clear_object (&dash->monitor);
+  g_clear_pointer (&dash->watch_dir, g_free);
+  g_clear_pointer (&dash->watch_basename, g_free);
   g_clear_object (&dash->cancellable);
   g_clear_pointer (&dash->model, ha_dashboard_model_free);
   g_free (dash->path);
@@ -3185,6 +3316,95 @@ format_thermostat_numeral (const char *raw, char *out, gsize out_sz)
     out[len - 1] = '\0';
 }
 
+static gboolean
+is_valid_metric (const char *s)
+{
+  if (s == NULL)
+    return FALSE;
+  g_autofree char *trimmed = g_strdup (s);
+  g_strstrip (trimmed);
+  if (*trimmed == '\0')
+    return FALSE;
+  if (g_strcmp0 (trimmed, "--") == 0 ||
+      g_strcmp0 (trimmed, "--°") == 0 ||
+      g_strcmp0 (trimmed, "--%") == 0 ||
+      g_strcmp0 (trimmed, "离线") == 0 ||
+      g_ascii_strcasecmp (trimmed, "Offline") == 0 ||
+      g_ascii_strcasecmp (trimmed, "unavailable") == 0 ||
+      g_ascii_strcasecmp (trimmed, "unknown") == 0)
+    return FALSE;
+  return TRUE;
+}
+
+static void
+extract_detail_metrics (const char *detail,
+                        char       *hum_out,
+                        gsize       hum_sz,
+                        char       *sec_out,
+                        gsize       sec_sz,
+                        gboolean   *has_hum_out,
+                        gboolean   *has_sec_out)
+{
+  char seg1[64] = {0}, seg2[64] = {0};
+  const char *segs[2] = { seg1, seg2 };
+
+  g_strlcpy (hum_out, "--%", hum_sz);
+  g_strlcpy (sec_out, "", sec_sz);
+  *has_hum_out = FALSE;
+  *has_sec_out = FALSE;
+
+  if (detail == NULL || *detail == '\0')
+    return;
+
+  parse_two_segments (detail, seg1, sizeof (seg1), seg2, sizeof (seg2));
+  for (int i = 0; i < 2; i++) {
+    const char *s = segs[i];
+    if (!is_valid_metric (s))
+      continue;
+    if (!*has_hum_out &&
+        (strchr (s, '%') != NULL ||
+         g_str_has_prefix (s, "湿度") ||
+         g_str_has_prefix (s, "Humidity"))) {
+      strip_metric_prefix (s, hum_out, hum_sz);
+      if (is_valid_metric (hum_out))
+        *has_hum_out = TRUE;
+    } else if (!*has_sec_out) {
+      g_strlcpy (sec_out, s, sec_sz);
+      g_strstrip (sec_out);
+      *has_sec_out = is_valid_metric (sec_out);
+    }
+  }
+}
+
+static void
+degree_markup_params_for_layout (HaBentoLayout  layout,
+                                 gboolean       is_weather,
+                                 int           *pct_out,
+                                 int           *rise_out)
+{
+  switch (layout) {
+  case HA_BENTO_LAYOUT_CLASSIC:
+    *pct_out = 56;
+    *rise_out = 10000;
+    break;
+  case HA_BENTO_LAYOUT_MODULAR:
+  case HA_BENTO_LAYOUT_HOME_FOCUS:
+    *pct_out = is_weather ? 58 : 78;
+    *rise_out = is_weather ? 8500 : 0;
+    break;
+  case HA_BENTO_LAYOUT_CLOCK_STUDIO:
+    *pct_out = is_weather ? 62 : 86;
+    *rise_out = is_weather ? 4200 : 0;
+    break;
+  case HA_BENTO_LAYOUT_GALLERY:
+  case HA_BENTO_LAYOUT_CALENDAR:
+  default:
+    *pct_out = 78;
+    *rise_out = 0;
+    break;
+  }
+}
+
 static void
 update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
 {
@@ -3198,7 +3418,10 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
   int max_minis = CLAMP (dash->mini_count, 0, 4);
   char room_temp_str[32] = "--°";
   char room_hum_str[32] = "--%";
+  gboolean room_has_temp = FALSE;
+  gboolean room_has_hum = FALSE;
   const char *room_title_str = zh ? "我的家" : "My Home";
+  gboolean weather_has_temp = FALSE;
 
   if (weather != NULL) {
     const char *wicon = ha_dashboard_string (weather, "icon");
@@ -3206,61 +3429,135 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
     const char *wtemp = ha_dashboard_string (weather, "temperature");
     const char *wdet = ha_dashboard_string (weather, "detail");
     const char *whint = ha_dashboard_string (weather, "hint");
-    char seg1[64] = {0}, seg2[64] = {0};
-    char hum_val[64] = {0}, aqi_val[64] = {0};
+    char hum_val[64] = {0}, aqi_raw[64] = {0};
+    gboolean has_hum = FALSE, has_aqi = FALSE;
     const char *icon_final = *wicon ? wicon : "kukui-weather-sunny-symbolic";
+    const char *cond_final = (*wcond != '\0') ? wcond : (ha_live ? "--" : (zh ? "离线" : "Offline"));
+    const char *temp_final = is_valid_metric (wtemp) ? wtemp : "--°";
+    int w_pct = 58, w_rise = 0;
 
-    parse_two_segments (wdet, seg1, sizeof (seg1), seg2, sizeof (seg2));
-    strip_metric_prefix (seg1, hum_val, sizeof (hum_val));
-    strip_metric_prefix (seg2, aqi_val, sizeof (aqi_val));
+    weather_has_temp = is_valid_metric (wtemp);
+    extract_detail_metrics (wdet, hum_val, sizeof (hum_val), aqi_raw, sizeof (aqi_raw), &has_hum, &has_aqi);
+    degree_markup_params_for_layout (dash->active_bento_layout, TRUE, &w_pct, &w_rise);
+
     if (dash->weather_icon != NULL)
       gtk_image_set_from_icon_name (dash->weather_icon, icon_final);
     if (dash->weather_m_cond_icon != NULL)
       gtk_image_set_from_icon_name (dash->weather_m_cond_icon, icon_final);
-    if (dash->weather_loc != NULL)
-      gtk_label_set_text (dash->weather_loc, zh ? "天气" : "Weather");
+    if (dash->weather_loc != NULL) {
+      gtk_label_set_text (dash->weather_loc,
+                          dash->active_bento_layout == HA_BENTO_LAYOUT_CLASSIC
+                            ? (zh ? "室外天气" : "Outdoor Weather")
+                            : (zh ? "室外天气" : "Weather"));
+    }
     if (dash->weather_temp != NULL) {
-      g_autofree char *wm = ha_type_format_metric_markup (*wtemp ? wtemp : "--°", 58, 12000);
+      g_autofree char *wm = ha_type_format_metric_markup (temp_final, w_pct, w_rise);
       gtk_label_set_markup (dash->weather_temp, wm);
     }
-    if (dash->weather_hint != NULL)
-      gtk_label_set_text (dash->weather_hint, *whint ? whint : wdet);
-    if (dash->weather_m_cond != NULL)
-      gtk_label_set_text (dash->weather_m_cond, *wcond ? wcond : "--");
-    if (dash->weather_m_hum != NULL)
-      gtk_label_set_text (dash->weather_m_hum, hum_val);
-    if (dash->weather_m_aqi != NULL)
-      gtk_label_set_text (dash->weather_m_aqi, aqi_val);
+    if (dash->weather_m_cond != NULL) {
+      gtk_label_set_text (dash->weather_m_cond, cond_final);
+      gtk_widget_set_visible (GTK_WIDGET (dash->weather_m_cond), *cond_final != '\0');
+    }
+    if (dash->weather_m_hum != NULL) {
+      if (has_hum) {
+        g_autofree char *hum_disp =
+          (dash->active_bento_layout == HA_BENTO_LAYOUT_MODULAR ||
+           dash->active_bento_layout == HA_BENTO_LAYOUT_HOME_FOCUS ||
+           dash->active_bento_layout == HA_BENTO_LAYOUT_CLASSIC)
+            ? g_strdup_printf (zh ? "湿度 %s" : "Hum %s", hum_val)
+            : g_strdup (hum_val);
+        gtk_label_set_text (dash->weather_m_hum, hum_disp);
+        gtk_widget_set_visible (GTK_WIDGET (dash->weather_m_hum), TRUE);
+      } else {
+        gtk_label_set_text (dash->weather_m_hum, "");
+        gtk_widget_set_visible (GTK_WIDGET (dash->weather_m_hum), FALSE);
+      }
+    }
+    if (dash->weather_sep != NULL)
+      gtk_widget_set_visible (dash->weather_sep, has_hum);
+    if (dash->weather_m_aqi != NULL) {
+      if (has_aqi) {
+        gtk_label_set_text (dash->weather_m_aqi, aqi_raw);
+        gtk_widget_set_visible (GTK_WIDGET (dash->weather_m_aqi), TRUE);
+      } else {
+        gtk_label_set_text (dash->weather_m_aqi, "");
+        gtk_widget_set_visible (GTK_WIDGET (dash->weather_m_aqi), FALSE);
+      }
+    }
+    if (dash->weather_aqi_sep != NULL)
+      gtk_widget_set_visible (dash->weather_aqi_sep, has_aqi);
+    if (dash->weather_hint != NULL) {
+      const char *hint_src = (*whint != '\0') ? whint : (has_aqi && dash->weather_m_aqi == NULL ? aqi_raw : "");
+      if (!ha_live && *hint_src == '\0')
+        hint_src = zh ? "等待 Home Assistant 同步" : "Waiting for Home Assistant";
+      gtk_label_set_text (dash->weather_hint, hint_src);
+      gtk_widget_set_visible (GTK_WIDGET (dash->weather_hint), *hint_src != '\0');
+    }
   }
 
   if (room != NULL) {
     const char *rtitle = ha_dashboard_string (room, "title");
     const char *rtemp = ha_dashboard_string (room, "temperature");
     const char *rdet = ha_dashboard_string (room, "detail");
-    char seg1[64] = {0}, seg2[64] = {0};
-    char hum_val[64] = {0};
+    char hum_val[64] = {0}, target_raw[64] = {0};
+    gboolean has_hum = FALSE, has_target = FALSE;
+    int h_pct = 78, h_rise = 0;
     g_autofree char *heading = *rtitle
       ? g_strdup_printf ("%s · %s", zh ? "我的家" : "My Home", rtitle)
       : g_strdup (zh ? "我的家" : "My Home");
 
-    parse_two_segments (rdet, seg1, sizeof (seg1), seg2, sizeof (seg2));
-    strip_metric_prefix (seg1, hum_val, sizeof (hum_val));
+    extract_detail_metrics (rdet, hum_val, sizeof (hum_val), target_raw, sizeof (target_raw), &has_hum, &has_target);
+    room_has_temp = is_valid_metric (rtemp);
+    room_has_hum = has_hum;
     if (*rtitle)
       room_title_str = rtitle;
-    if (*rtemp)
+    if (room_has_temp)
       g_strlcpy (room_temp_str, rtemp, sizeof (room_temp_str));
-    if (*hum_val)
+    if (has_hum)
       g_strlcpy (room_hum_str, hum_val, sizeof (room_hum_str));
+
+    degree_markup_params_for_layout (dash->active_bento_layout, FALSE, &h_pct, &h_rise);
 
     if (dash->home_title != NULL)
       gtk_label_set_text (dash->home_title, heading);
+    if (dash->home_room_tag != NULL) {
+      const char *tag = *rtitle ? rtitle : (zh ? "室内" : "Indoor");
+      gtk_label_set_text (dash->home_room_tag, tag);
+      gtk_widget_set_visible (GTK_WIDGET (dash->home_room_tag), room_has_temp || has_hum);
+    }
+    if (dash->env_sep != NULL)
+      gtk_widget_set_visible (dash->env_sep, weather_has_temp || room_has_temp);
     if (dash->home_temp != NULL) {
-      g_autofree char *hm = ha_type_format_metric_markup (*rtemp ? rtemp : "--°", 62, 6000);
+      const char *temp_final = room_has_temp ? rtemp : "--°";
+      g_autofree char *hm = ha_type_format_metric_markup (temp_final, h_pct, h_rise);
       gtk_label_set_markup (dash->home_temp, hm);
     }
     if (dash->home_hum != NULL) {
-      g_autofree char *pm = ha_type_format_metric_markup (hum_val, 68, 0);
-      gtk_label_set_markup (dash->home_hum, pm);
+      if (has_hum) {
+        g_autofree char *pm = ha_type_format_metric_markup (hum_val, 74, 0);
+        gtk_label_set_markup (dash->home_hum, pm);
+        gtk_widget_set_visible (GTK_WIDGET (dash->home_hum), TRUE);
+      } else {
+        gtk_label_set_text (dash->home_hum, "");
+        gtk_widget_set_visible (GTK_WIDGET (dash->home_hum), FALSE);
+      }
+    }
+    if (dash->home_hum_box != NULL)
+      gtk_widget_set_visible (dash->home_hum_box, has_hum);
+    if (dash->home_target != NULL) {
+      if (has_target) {
+        g_autofree char *tline = g_str_has_prefix (target_raw, "目标") || g_str_has_prefix (target_raw, "Target")
+          ? g_strdup (target_raw)
+          : g_strdup_printf (zh ? "目标 %s" : "Target %s", target_raw);
+        gtk_label_set_text (dash->home_target, tline);
+        gtk_widget_set_visible (GTK_WIDGET (dash->home_target), TRUE);
+      } else if (!ha_live && !has_hum) {
+        gtk_label_set_text (dash->home_target, zh ? "等待室内传感器" : "Waiting for sensors");
+        gtk_widget_set_visible (GTK_WIDGET (dash->home_target), TRUE);
+      } else {
+        gtk_label_set_text (dash->home_target, "");
+        gtk_widget_set_visible (GTK_WIDGET (dash->home_target), FALSE);
+      }
     }
   }
 
@@ -3328,6 +3625,18 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
     }
   }
 
+  for (int i = mini_idx; i < max_minis; i++) {
+    if (dash->home_minis[i].wrapper == NULL)
+      continue;
+    if (dash->home_minis[i].title != NULL)
+      gtk_label_set_text (dash->home_minis[i].title, "--");
+    if (dash->home_minis[i].value != NULL)
+      gtk_label_set_text (dash->home_minis[i].value, ha_live ? (zh ? "未配置" : "Empty") : (zh ? "离线" : "Offline"));
+    g_clear_pointer (&dash->home_minis[i].payload, g_free);
+    g_clear_pointer (&dash->home_minis[i].card_node, json_node_free);
+    gtk_widget_remove_css_class (dash->home_minis[i].wrapper, "active");
+  }
+
   /* Bind Thermostat 2x2 Hero */
   g_clear_pointer (&dash->climate_card_node, json_node_free);
   g_clear_pointer (&dash->climate_down_payload, g_free);
@@ -3340,10 +3649,25 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
     gboolean cactive = ha_dashboard_bool (climate_card, "active");
     JsonArray *cacts = ha_dashboard_array (climate_card, "actions");
     char num_buf[32] = {0};
-    g_autofree char *sub_txt = g_strdup_printf (zh ? "%s · 室内 %s · %s" : "%s · Indoor %s · %s",
-                                                room_title_str, room_temp_str, room_hum_str);
+    char target_buf[32] = {0};
+    g_autoptr (GString) sub_txt = g_string_new (room_title_str);
 
-    format_thermostat_numeral (*cval ? cval : room_temp_str, num_buf, sizeof (num_buf));
+    format_thermostat_numeral (cval, target_buf, sizeof (target_buf));
+    if (cactive || !room_has_temp)
+      format_thermostat_numeral (*cval ? cval : room_temp_str, num_buf, sizeof (num_buf));
+    else
+      format_thermostat_numeral (room_temp_str, num_buf, sizeof (num_buf));
+
+    if (!cactive && room_has_temp) {
+      g_string_append (sub_txt, zh ? " · 空调已关" : " · AC Off");
+      if (is_valid_metric (target_buf))
+        g_string_append_printf (sub_txt, zh ? " · 目标 %s" : " · Target %s", target_buf);
+    } else if (room_has_temp) {
+      g_string_append_printf (sub_txt, zh ? " · 室内 %s" : " · Indoor %s", room_temp_str);
+    }
+    if (room_has_hum)
+      g_string_append_printf (sub_txt, " · %s", room_hum_str);
+
     dash->climate_card_node = box_card_node (climate_card);
     for (guint a = 0; cacts != NULL && a < json_array_get_length (cacts); a++) {
       JsonObject *act = json_array_get_object_element (cacts, a);
@@ -3357,13 +3681,13 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
     }
 
     if (dash->thermo_temp != NULL) {
-      g_autofree char *tm = ha_type_format_metric_markup (num_buf, 54, 28000);
+      g_autofree char *tm = ha_type_format_metric_markup (num_buf, 54, 24000);
       gtk_label_set_markup (dash->thermo_temp, tm);
     }
     if (dash->thermo_title != NULL)
       gtk_label_set_text (dash->thermo_title, *ctitle ? ctitle : (zh ? "卧室空调" : "Thermostat"));
     if (dash->thermo_sub != NULL)
-      gtk_label_set_text (dash->thermo_sub, sub_txt);
+      gtk_label_set_text (dash->thermo_sub, sub_txt->str);
     if (dash->thermo_card != NULL) {
       if (cactive)
         gtk_widget_add_css_class (dash->thermo_card, "active");
@@ -3371,14 +3695,18 @@ update_bento_hero (HaLayerDashboard *dash, JsonObject *root)
         gtk_widget_remove_css_class (dash->thermo_card, "active");
     }
   } else if (dash->thermo_temp != NULL) {
-    g_autofree char *tm = ha_type_format_metric_markup (room_temp_str, 54, 28000);
+    g_autofree char *tm = ha_type_format_metric_markup (room_temp_str, 54, 24000);
     gtk_label_set_markup (dash->thermo_temp, tm);
     if (dash->thermo_title != NULL)
       gtk_label_set_text (dash->thermo_title, room_title_str);
     if (dash->thermo_sub != NULL) {
-      g_autofree char *sub_txt = g_strdup_printf (zh ? "相对湿度 %s" : "Humidity %s", room_hum_str);
+      g_autofree char *sub_txt = room_has_hum
+        ? g_strdup_printf (zh ? "相对湿度 %s" : "Humidity %s", room_hum_str)
+        : g_strdup (ha_live ? (zh ? "室内环境" : "Indoor") : (zh ? "等待同步" : "Waiting"));
       gtk_label_set_text (dash->thermo_sub, sub_txt);
     }
+    if (dash->thermo_card != NULL)
+      gtk_widget_remove_css_class (dash->thermo_card, "active");
   }
 
   /* Bind Media mini */
@@ -3415,6 +3743,7 @@ ha_layer_dashboard_refresh (HaLayerDashboard *dash)
   JsonObject *root, *weather, *room, *sys;
   struct stat st;
   gint64 mtime_sec = -1, mtime_nsec = -1, sz = -1;
+  guint64 ino = 0;
   gboolean zh = ha_i18n_language_is_zh ();
   g_autofree char *weather_pill = NULL;
   g_autofree char *room_pill = NULL;
@@ -3425,10 +3754,12 @@ ha_layer_dashboard_refresh (HaLayerDashboard *dash)
     mtime_sec = (gint64) st.st_mtim.tv_sec;
     mtime_nsec = (gint64) st.st_mtim.tv_nsec;
     sz = (gint64) st.st_size;
+    ino = (guint64) st.st_ino;
     if (dash->file_seen && dash->available &&
         dash->file_mtime_sec == mtime_sec &&
         dash->file_mtime_nsec == mtime_nsec &&
-        dash->file_size == sz)
+        dash->file_size == sz &&
+        dash->file_ino == ino)
       return;
   }
 
@@ -3436,6 +3767,7 @@ ha_layer_dashboard_refresh (HaLayerDashboard *dash)
   dash->file_mtime_sec = mtime_sec;
   dash->file_mtime_nsec = mtime_nsec;
   dash->file_size = sz;
+  dash->file_ino = ino;
 
   if (!g_file_get_contents (dash->path, &contents, NULL, &error) ||
       (parsed = ha_dashboard_model_parse (contents, &error)) == NULL) {
@@ -3444,8 +3776,12 @@ ha_layer_dashboard_refresh (HaLayerDashboard *dash)
       return;
     }
     dash->available = FALSE;
+    dash->ha_live = FALSE;
+    if (dash->home_dot != NULL)
+      gtk_widget_remove_css_class (dash->home_dot, "connected");
     if (dash->on_summary != NULL)
-      dash->on_summary (FALSE, NULL, zh ? "HA 离线" : "HA offline", NULL, dash->user_data);
+      dash->on_summary (FALSE, "", zh ? "HA 离线" : "HA offline", "", dash->user_data);
+    schedule_dashboard_sync_timer (dash);
     return;
   }
 
@@ -3462,19 +3798,44 @@ ha_layer_dashboard_refresh (HaLayerDashboard *dash)
   room = ha_dashboard_object (root, "room");
   sys = ha_dashboard_object (root, "system");
   gboolean ha_live = ha_dashboard_bool (root, "ha_available");
+  dash->ha_live = ha_live;
 
-  if (weather != NULL) {
-    weather_pill = g_strdup_printf ("%s %s",
-                                    ha_dashboard_string (weather, "condition"),
-                                    ha_dashboard_string (weather, "temperature"));
+  if (weather != NULL && ha_live) {
+    const char *wcond = ha_dashboard_string (weather, "condition");
+    const char *wtemp = ha_dashboard_string (weather, "temperature");
+    gboolean has_cond = is_valid_metric (wcond);
+    gboolean has_temp = is_valid_metric (wtemp);
+    if (has_cond && has_temp)
+      weather_pill = g_strdup_printf ("%s %s", wcond, wtemp);
+    else if (has_temp)
+      weather_pill = g_strdup (wtemp);
+    else if (has_cond)
+      weather_pill = g_strdup (wcond);
+    else
+      weather_pill = g_strdup ("");
+  } else {
+    weather_pill = g_strdup ("");
   }
-  if (room != NULL) {
-    room_pill = g_strdup_printf ("%s %s",
-                                 ha_dashboard_string (room, "title"),
-                                 ha_dashboard_string (room, "temperature"));
+
+  if (room != NULL && ha_live) {
+    const char *rtitle = ha_dashboard_string (room, "title");
+    const char *rtemp = ha_dashboard_string (room, "temperature");
+    if (is_valid_metric (rtemp)) {
+      room_pill = (*rtitle != '\0')
+        ? g_strdup_printf ("%s %s", rtitle, rtemp)
+        : g_strdup (rtemp);
+    } else {
+      room_pill = g_strdup ("");
+    }
+  } else {
+    room_pill = g_strdup ("");
   }
 
   update_bento_hero (dash, root);
+  {
+    int bidx = CLAMP ((int) dash->active_bento_layout, 0, 5);
+    dash->cached_model_gen[bidx] = dash->model_gen;
+  }
   if (dash->on_model_updated != NULL)
     dash->on_model_updated (root, dash->model_user_data);
 
@@ -3482,6 +3843,7 @@ ha_layer_dashboard_refresh (HaLayerDashboard *dash)
     const char *sys_summary = sys != NULL ? ha_dashboard_string (sys, "summary") : "";
     dash->on_summary (ha_live, weather_pill, sys_summary, room_pill, dash->user_data);
   }
+  schedule_dashboard_sync_timer (dash);
 }
 
 void
@@ -3492,12 +3854,29 @@ ha_layer_dashboard_update_diagnostics (HaLayerDashboard *dash, const HaStatusMod
   if (dash == NULL || model == NULL)
     return;
 
-  if (model->voice.summary != NULL) {
-    const char *clean_voice =
-      (strstr (model->voice.summary, "ASR") != NULL || strstr (model->voice.summary, "待命") != NULL)
-        ? (zh ? "待命" : "Ready")
-        : model->voice.summary;
-    if (g_strcmp0 (dash->last_voice_summary, clean_voice) != 0) {
+  if (model->voice.summary != NULL || model->voice_event_active) {
+    const char *clean_voice = NULL;
+    if (model->voice_event_active && model->voice_event_phase != NULL) {
+      if (g_strcmp0 (model->voice_event_phase, "listening") == 0)
+        clean_voice = zh ? "聆听中" : "Listening";
+      else if (g_strcmp0 (model->voice_event_phase, "stt") == 0)
+        clean_voice = zh ? "识别中" : "Recognizing";
+      else if (g_strcmp0 (model->voice_event_phase, "thinking") == 0)
+        clean_voice = zh ? "思考中" : "Thinking";
+      else if (g_strcmp0 (model->voice_event_phase, "speaking") == 0)
+        clean_voice = zh ? "播报中" : "Speaking";
+      else if (g_strcmp0 (model->voice_event_phase, "paused") == 0)
+        clean_voice = zh ? "已暂停" : "Paused";
+      else if (g_strcmp0 (model->voice_event_phase, "error") == 0)
+        clean_voice = zh ? "异常" : "Error";
+    }
+    if (clean_voice == NULL && model->voice.summary != NULL) {
+      clean_voice =
+        (strstr (model->voice.summary, "ASR") != NULL || strstr (model->voice.summary, "待命") != NULL)
+          ? (zh ? "待命" : "Ready")
+          : model->voice.summary;
+    }
+    if (clean_voice != NULL && g_strcmp0 (dash->last_voice_summary, clean_voice) != 0) {
       g_free (dash->last_voice_summary);
       dash->last_voice_summary = g_strdup (clean_voice);
       dash->diag_gen++;

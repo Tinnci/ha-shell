@@ -228,6 +228,8 @@ ha_layer_topbar_new (GtkApplication     *app,
   gtk_widget_add_css_class (topbar->voice_button, "ha-pill-button");
   gtk_widget_add_css_class (topbar->voice_button, "active");
   topbar->voice_label = GTK_LABEL (gtk_label_new (zh ? "语音助手" : "Voice"));
+  gtk_label_set_ellipsize (topbar->voice_label, PANGO_ELLIPSIZE_END);
+  gtk_label_set_max_width_chars (topbar->voice_label, 24);
   gtk_button_set_child (GTK_BUTTON (topbar->voice_button), GTK_WIDGET (topbar->voice_label));
   gtk_widget_set_visible (topbar->voice_button, FALSE);
   g_signal_connect (topbar->voice_button, "clicked", G_CALLBACK (on_voice_button_clicked), topbar);
@@ -332,7 +334,8 @@ ha_layer_topbar_update_status (HaLayerTopbar *topbar,
   if (ha_text != NULL && *ha_text != '\0' && topbar->sys_btn != NULL)
     gtk_widget_set_tooltip_text (topbar->sys_btn, ha_text);
 
-  if (voice_text != NULL && *voice_text != '\0')
+  if (voice_text != NULL && *voice_text != '\0' &&
+      g_strcmp0 (gtk_label_get_text (topbar->voice_label), voice_text) != 0)
     gtk_label_set_text (topbar->voice_label, voice_text);
 
   if (voice_text != NULL || voice_active)

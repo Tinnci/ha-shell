@@ -1,5 +1,6 @@
 #include "ha-agent-client.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct {
@@ -7,10 +8,41 @@ typedef struct {
   char *json;
 } AgentRequest;
 
+static void
+resolve_agent_endpoint (char **host_out, guint16 *port_out)
+{
+  const char *url = g_getenv ("KUKUI_AGENT_URL");
+  const char *env_host = g_getenv ("KUKUI_AGENT_HOST");
+  const char *env_port = g_getenv ("KUKUI_AGENT_PORT");
+  const char *host = (env_host != NULL && *env_host != '\0') ? env_host : "127.0.0.1";
+  guint16 port = 10710;
+
+  if (env_port != NULL && *env_port != '\0') {
+    long p = strtol (env_port, NULL, 10);
+    if (p > 0 && p <= 65535)
+      port = (guint16) p;
+  }
+
+  if (url != NULL && *url != '\0') {
+    g_autoptr (GUri) uri = g_uri_parse (url, G_URI_FLAGS_NONE, NULL);
+    if (uri != NULL && g_uri_get_host (uri) != NULL && *g_uri_get_host (uri) != '\0') {
+      *host_out = g_strdup (g_uri_get_host (uri));
+      int up = g_uri_get_port (uri);
+      *port_out = (up > 0 && up <= 65535) ? (guint16) up : port;
+      return;
+    }
+  }
+
+  *host_out = g_strdup (host);
+  *port_out = port;
+}
+
 char *
 ha_agent_client_build_json_request (const char *path, const char *json)
 {
   return g_strdup_printf ("POST %s HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                          "Accept: application/json\r\n"
+                          "X-Kukui-Client: ha-shell\r\n"
                           "Content-Type: application/json\r\nContent-Length: %zu\r\n"
                           "Connection: close\r\n\r\n%s", path, strlen (json), json);
 }
@@ -18,8 +50,14 @@ ha_agent_client_build_json_request (const char *path, const char *json)
 gboolean
 ha_agent_client_response_succeeded (const char *line)
 {
-  return line != NULL && (g_str_has_prefix (line, "HTTP/1.1 200 ") ||
-                          g_str_has_prefix (line, "HTTP/1.0 200 "));
+  if (line == NULL)
+    return FALSE;
+  if (!g_str_has_prefix (line, "HTTP/1.1 ") && !g_str_has_prefix (line, "HTTP/1.0 "))
+    return FALSE;
+  return line[9] == '2' &&
+         g_ascii_isdigit (line[10]) &&
+         g_ascii_isdigit (line[11]) &&
+         (line[12] == ' ' || line[12] == '\r' || line[12] == '\n' || line[12] == '\0');
 }
 
 char *
@@ -27,6 +65,8 @@ ha_agent_client_build_post_request (const char *path)
 {
   return g_strdup_printf ("POST %s HTTP/1.1\r\n"
                           "Host: 127.0.0.1\r\n"
+                          "Accept: application/json\r\n"
+                          "X-Kukui-Client: ha-shell\r\n"
                           "Content-Length: 0\r\n"
                           "Connection: close\r\n\r\n",
                           path);
@@ -50,6 +90,8 @@ agent_request_thread (GTask        *task,
   g_autoptr (GSocketClient) client = NULL;
   g_autoptr (GSocketConnection) connection = NULL;
   g_autoptr (GError) error = NULL;
+  g_autofree char *host = NULL;
+  guint16 port = 10710;
   g_autofree char *payload = NULL;
   GOutputStream *stream;
   g_autoptr (GDataInputStream) input = NULL;
@@ -57,9 +99,10 @@ agent_request_thread (GTask        *task,
 
   (void) source_object;
 
+  resolve_agent_endpoint (&host, &port);
   client = g_socket_client_new ();
-  g_socket_client_set_timeout (client, 25);
-  connection = g_socket_client_connect_to_host (client, "127.0.0.1", 10710, cancellable, &error);
+  g_socket_client_set_timeout (client, 5);
+  connection = g_socket_client_connect_to_host (client, host, port, cancellable, &error);
   if (connection == NULL) {
     g_task_return_error (task, g_steal_pointer (&error));
     return;

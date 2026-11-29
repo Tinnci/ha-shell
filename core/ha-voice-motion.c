@@ -104,7 +104,7 @@ draw_wave_ribbon (cairo_t         *cr,
                   double           alpha,
                   double           line_width)
 {
-  enum { STEPS = 44 };
+  enum { STEPS = 24 };
   double span = r_orb * 0.88;
   double amp = r_orb * (0.10 + level * 0.36) * amp_scale;
   double pts_x[STEPS + 1];
@@ -316,10 +316,23 @@ ha_voice_motion_render (cairo_t              *cr,
     return;
 
   if (measured_phase) {
-    const char *filename = profile == HA_VOICE_MOTION_LISTENING
-      ? "kukui-capture-level"
-      : "kukui-playback-level";
-    g_autofree char *path = g_build_filename (g_get_user_runtime_dir (), filename, NULL);
+    static char *capture_path = NULL;
+    static char *playback_path = NULL;
+    const char *path;
+
+    if (profile == HA_VOICE_MOTION_LISTENING) {
+      if (g_once_init_enter (&capture_path)) {
+        char *built = g_build_filename (g_get_user_runtime_dir (), "kukui-capture-level", NULL);
+        g_once_init_leave (&capture_path, built);
+      }
+      path = capture_path;
+    } else {
+      if (g_once_init_enter (&playback_path)) {
+        char *built = g_build_filename (g_get_user_runtime_dir (), "kukui-playback-level", NULL);
+        g_once_init_leave (&playback_path, built);
+      }
+      path = playback_path;
+    }
     double rms = ha_voice_motion_read_level (path, now_us);
     if (rms > 0.0)
       level = CLAMP ((20.0 * log10 (rms) + 56.0) / 46.0, 0.08, 1.0);

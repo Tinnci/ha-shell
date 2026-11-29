@@ -480,6 +480,14 @@ load_file_status (HaStatusModel          *model,
   model->voice_event.summary = read_key (file, "voice_event", "summary", "");
   model->voice_event.detail = read_key (file, "voice_event", "detail", "");
   model->voice_event_phase = read_key (file, "voice_event", "phase", "idle");
+  model->voice_event_source = read_key (file, "voice_event", "source", "");
+  model->voice_event_transcript = read_key (file, "voice_event", "transcript", "");
+  model->voice_event_corr_id = read_key (file, "voice_event", "corr_id", "");
+  {
+    g_autofree char *is_final_str = read_key (file, "voice_event", "is_final", "false");
+    model->voice_event_is_final = g_ascii_strcasecmp (is_final_str, "true") == 0 ||
+                                  g_strcmp0 (is_final_str, "1") == 0;
+  }
   voice_event_expires_ms = read_int64_key (file, "voice_event", "expires_ms", 0);
   model->voice_event_active = voice_event_expires_ms > current_ms;
   status_voice_motion_set_missing (&model->voice_motion);
@@ -548,6 +556,10 @@ load_json_status (HaStatusModel          *model,
                  "warning", fallbacks->unavailable);
   load_json_row (&model->voice_event, voice_activity, "ok", "");
   model->voice_event_phase = json_object_dup_string_member_or (voice_activity, "phase", "idle");
+  model->voice_event_source = json_object_dup_string_member_or (voice_activity, "source", "");
+  model->voice_event_transcript = json_object_dup_string_member_or (voice_activity, "transcript", "");
+  model->voice_event_corr_id = json_object_dup_string_member_or (voice_activity, "corr_id", "");
+  model->voice_event_is_final = json_object_get_boolean_member_or (voice_activity, "is_final", FALSE);
   voice_event_expires_ms = json_object_get_int64_member_or (voice_activity, "expires_ms", 0);
   model->voice_event_active = voice_event_expires_ms > current_ms;
   load_json_voice_motion (model, voice_activity);
@@ -681,6 +693,9 @@ ha_status_model_free (HaStatusModel *model)
   status_row_clear (&model->environment);
   status_row_clear (&model->voice_event);
   g_clear_pointer (&model->voice_event_phase, g_free);
+  g_clear_pointer (&model->voice_event_source, g_free);
+  g_clear_pointer (&model->voice_event_transcript, g_free);
+  g_clear_pointer (&model->voice_event_corr_id, g_free);
   status_voice_motion_clear (&model->voice_motion);
   g_clear_pointer (&model->focused_block_id, g_free);
   g_clear_pointer (&model->ambient_palette, g_free);

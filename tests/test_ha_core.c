@@ -3,6 +3,7 @@
 #include "ha-i18n.h"
 #include "ha-lockscreen-clock.h"
 #include "ha-status-model.h"
+#include "ha-status-source.h"
 #include "ha-voice-motion.h"
 
 #include <cairo.h>
@@ -62,6 +63,17 @@ test_status_model_parse (void)
     "    \"homeassistant\": {\"status\": \"ok\", \"summary\": \"Online\", \"detail\": \"2026.11.3\"},"
     "    \"voice\": {\"status\": \"ok\", \"summary\": \"Ready\", \"detail\": \"idle\"},"
     "    \"environment\": {\"status\": \"ok\", \"summary\": \"Comfort\", \"detail\": \"22C\"}"
+    "  },"
+    "  \"voice_activity\": {"
+    "    \"phase\": \"stt\","
+    "    \"status\": \"ok\","
+    "    \"summary\": \"打开客厅灯\","
+    "    \"detail\": \"正在识别\","
+    "    \"source\": \"doubao_asr\","
+    "    \"transcript\": \"打开客厅灯\","
+    "    \"is_final\": true,"
+    "    \"corr_id\": \"abcd1234\","
+    "    \"expires_ms\": 9999999999999"
     "  }"
     "}";
   g_autofree char *tmp_path = g_build_filename (g_get_tmp_dir (), "ha-shell-test-status.json", NULL);
@@ -89,6 +101,11 @@ test_status_model_parse (void)
   g_assert_true (model->loaded);
   g_assert_cmpstr (model->system.summary, ==, "Healthy");
   g_assert_cmpstr (model->homeassistant.summary, ==, "Online");
+  g_assert_true (model->voice_event_active);
+  g_assert_cmpstr (model->voice_event_source, ==, "doubao_asr");
+  g_assert_cmpstr (model->voice_event_transcript, ==, "打开客厅灯");
+  g_assert_cmpstr (model->voice_event_corr_id, ==, "abcd1234");
+  g_assert_true (model->voice_event_is_final);
   g_remove (tmp_path);
 }
 
@@ -107,9 +124,16 @@ test_clock_and_agent (void)
 
   req = ha_agent_client_build_json_request ("/dashboard/action", "{\"card\":\"desk\"}");
   g_assert_true (g_str_has_prefix (req, "POST /dashboard/action HTTP/1.1\r\n"));
+  g_assert_nonnull (strstr (req, "X-Kukui-Client: ha-shell\r\n"));
+  g_assert_nonnull (strstr (req, "Accept: application/json\r\n"));
   g_assert_true (ha_agent_client_response_succeeded ("HTTP/1.1 200 OK"));
+  g_assert_true (ha_agent_client_response_succeeded ("HTTP/1.1 204 No Content"));
   g_assert_false (ha_agent_client_response_succeeded ("HTTP/1.1 500 Error"));
+  g_assert_false (ha_agent_client_response_succeeded ("HTTP/1.1 403 Forbidden"));
   g_assert_nonnull (ha_i18n_tr ("unknown"));
+  g_assert_true (ha_status_source_monitor_event_should_refresh (G_FILE_MONITOR_EVENT_CHANGED));
+  g_assert_true (ha_status_source_monitor_event_should_refresh (G_FILE_MONITOR_EVENT_MOVED_IN));
+  g_assert_false (ha_status_source_monitor_event_should_refresh (G_FILE_MONITOR_EVENT_DELETED));
 }
 
 static void
@@ -218,6 +242,99 @@ test_dashboard_and_status_edge_cases (void)
   g_assert_false (miss->loaded);
 }
 
+static void
+on_symlink_source_refresh (gpointer user_data)
+{
+  int *hits = user_data;
+  (*hits)++;
+}
+
+static void
+test_symlink_watch_and_runtime_resolution (void)
+{
+  g_autoptr (GError) err = NULL;
+  g_autofree char *tmp_root = g_dir_make_tmp ("ha-symlink-test-XXXXXX", &err);
+  g_autofree char *dir_a = g_build_filename (tmp_root, "state", NULL);
+  g_autofree char *dir_b = g_build_filename (tmp_root, "runtime", NULL);
+  g_autofree char *link_json = g_build_filename (dir_a, "status.json", NULL);
+  g_autofree char *link_rel = g_build_filename (dir_a, "status-rel.json", NULL);
+  g_autofree char *link_ini = g_build_filename (dir_a, "status.ini", NULL);
+  g_autofree char *real_json = g_build_filename (dir_b, "status.json", NULL);
+  g_autofree char *tmp_json = g_build_filename (dir_b, "status.json.tmp", NULL);
+  g_autofree char *real_ini = g_build_filename (dir_b, "status.ini", NULL);
+  g_autoptr (GFile) f_link = NULL;
+  g_autoptr (GFile) f_rel = NULL;
+  g_autofree char *expected_resolved = NULL;
+  g_autofree char *resolved_before = NULL;
+  g_autofree char *resolved_after = NULL;
+  g_autofree char *resolved_rel = NULL;
+  int hits = 0;
+
+  g_assert_no_error (err);
+  g_assert_cmpint (g_mkdir_with_parents (dir_a, 0755), ==, 0);
+  g_assert_cmpint (g_mkdir_with_parents (dir_b, 0755), ==, 0);
+
+  f_link = g_file_new_for_path (link_json);
+  g_assert_true (g_file_make_symbolic_link (f_link, real_json, NULL, &err));
+  g_assert_no_error (err);
+
+  /* Resolve symlink target directory even before target leaf exists */
+  expected_resolved = ha_status_source_resolve_watch_path (real_json);
+  resolved_before = ha_status_source_resolve_watch_path (link_json);
+  g_assert_cmpstr (resolved_before, ==, expected_resolved);
+
+  /* Relative symlink must also resolve cleanly */
+  f_rel = g_file_new_for_path (link_rel);
+  g_assert_true (g_file_make_symbolic_link (f_rel, "../runtime/status.json", NULL, &err));
+  g_assert_no_error (err);
+  resolved_rel = ha_status_source_resolve_watch_path (link_rel);
+  g_assert_cmpstr (resolved_rel, ==, expected_resolved);
+
+  g_assert_true (g_file_set_contents (real_json, "{\"schema_version\":1}", -1, NULL));
+  g_assert_true (g_file_set_contents (real_ini, "[system]\nstatus=ok\n", -1, NULL));
+  resolved_after = ha_status_source_resolve_watch_path (link_json);
+  g_assert_cmpstr (resolved_after, ==, expected_resolved);
+
+  g_setenv ("KUKUI_STATUS_MODEL_FILE", link_json, TRUE);
+  g_setenv ("KUKUI_STATUS_FILE", link_ini, TRUE);
+
+  HaStatusSource *src = ha_status_source_new (on_symlink_source_refresh, &hits);
+  g_assert_nonnull (src);
+
+  /* Flush any initial monitor setup events before testing atomic replace */
+  gint64 settle_end = g_get_monotonic_time () + 80 * 1000;
+  while (g_get_monotonic_time () < settle_end) {
+    while (g_main_context_pending (NULL))
+      g_main_context_iteration (NULL, FALSE);
+    g_usleep (5000);
+  }
+  hits = 0;
+
+  /* Simulate kukui-display-agent tempfile + os.replace() in dir_b via symlink in dir_a */
+  g_assert_true (g_file_set_contents (tmp_json, "{\"schema_version\":1,\"system\":{\"status\":\"ok\"}}", -1, NULL));
+  g_assert_cmpint (g_rename (tmp_json, real_json), ==, 0);
+
+  gint64 deadline = g_get_monotonic_time () + 600 * 1000;
+  while (hits == 0 && g_get_monotonic_time () < deadline) {
+    while (g_main_context_pending (NULL))
+      g_main_context_iteration (NULL, FALSE);
+    g_usleep (5000);
+  }
+  g_assert_cmpint (hits, >=, 1);
+
+  ha_status_source_free (src);
+  g_unsetenv ("KUKUI_STATUS_MODEL_FILE");
+  g_unsetenv ("KUKUI_STATUS_FILE");
+
+  g_unlink (link_rel);
+  g_unlink (link_json);
+  g_unlink (real_json);
+  g_unlink (real_ini);
+  g_rmdir (dir_a);
+  g_rmdir (dir_b);
+  g_rmdir (tmp_root);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -227,5 +344,6 @@ main (int argc, char **argv)
   g_test_add_func ("/ha-core/clock-and-agent", test_clock_and_agent);
   g_test_add_func ("/ha-core/voice-motion-cairo", test_voice_motion_cairo);
   g_test_add_func ("/ha-core/edge-cases", test_dashboard_and_status_edge_cases);
+  g_test_add_func ("/ha-core/symlink-watch", test_symlink_watch_and_runtime_resolution);
   return g_test_run ();
 }
