@@ -73,6 +73,10 @@ typedef struct {
 HaStatusModel *ha_status_model_new_from_file (const char              *path,
                                               const HaStatusFallbacks *fallbacks);
 
+gboolean ha_status_model_apply_voice_activity_json (HaStatusModel *model,
+                                                    const char    *json_str,
+                                                    gint64         current_ms);
+
 HaStatusModel *ha_status_model_new_from_file_at_time (const char              *path,
                                                       const HaStatusFallbacks *fallbacks,
                                                       gint64                   current_ms);

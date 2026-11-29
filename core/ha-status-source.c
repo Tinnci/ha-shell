@@ -14,19 +14,36 @@ typedef struct {
   GFileMonitor *monitor;
 } HaWatchedFile;
 
+typedef enum {
+  SSE_MSG_STATUS = 1,
+  SSE_MSG_VOICE_DELTA = 2,
+  SSE_MSG_DASHBOARD = 3,
+} SseMsgKind;
+
 typedef struct {
   GMutex lock;
   gboolean alive;
   HaStatusSource *source;
 } HaSseToken;
 
+typedef struct {
+  HaSseToken *token;
+  SseMsgKind kind;
+  char *data_json;
+} HaSseDispatch;
+
 struct _HaStatusSource {
   char *status_path;
   char *model_path;
   HaWatchedFile model_watch;
   guint pending_refresh_id;
+  guint pending_dashboard_id;
   HaStatusSourceRefreshFunc refresh_func;
   gpointer user_data;
+  HaStatusSourceVoiceDeltaFunc voice_delta_func;
+  gpointer voice_delta_user_data;
+  HaStatusSourceDashboardFunc dashboard_func;
+  gpointer dashboard_user_data;
 
   HaSseToken *sse_token;
   GCancellable *sse_cancellable;
@@ -34,6 +51,7 @@ struct _HaStatusSource {
   GMutex sse_wait_lock;
   GCond sse_wait_cond;
   gboolean sse_stop;
+  gint sse_connected;
 };
 
 static HaSseToken *
@@ -60,6 +78,17 @@ sse_token_unref (gpointer data)
     g_atomic_rc_box_release_full (data, sse_token_clear);
 }
 
+static void
+sse_dispatch_free (gpointer data)
+{
+  HaSseDispatch *msg = data;
+  if (msg == NULL)
+    return;
+  sse_token_unref (msg->token);
+  g_free (msg->data_json);
+  g_free (msg);
+}
+
 static gboolean
 on_coalesced_refresh (gpointer user_data)
 {
@@ -71,31 +100,59 @@ on_coalesced_refresh (gpointer user_data)
 }
 
 static gboolean
-on_sse_refresh_idle (gpointer user_data)
+on_coalesced_dashboard (gpointer user_data)
 {
-  HaSseToken *tok = user_data;
+  HaStatusSource *source = user_data;
+  source->pending_dashboard_id = 0;
+  if (source->dashboard_func != NULL)
+    source->dashboard_func (source->dashboard_user_data);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+on_sse_dispatch_idle (gpointer user_data)
+{
+  HaSseDispatch *msg = user_data;
+  HaSseToken *tok = msg->token;
   HaStatusSource *source = NULL;
+  HaStatusSourceVoiceDeltaFunc delta_cb = NULL;
+  gpointer delta_ud = NULL;
 
   g_mutex_lock (&tok->lock);
-  if (tok->alive && tok->source != NULL)
+  if (tok->alive && tok->source != NULL) {
     source = tok->source;
-  if (source != NULL && source->refresh_func != NULL) {
-    if (source->pending_refresh_id == 0)
+    delta_cb = source->voice_delta_func;
+    delta_ud = source->voice_delta_user_data;
+  }
+  if (source != NULL) {
+    if (msg->kind == SSE_MSG_DASHBOARD) {
+      if (source->dashboard_func != NULL && source->pending_dashboard_id == 0)
+        source->pending_dashboard_id = g_timeout_add (16, on_coalesced_dashboard, source);
+    } else if (msg->kind == SSE_MSG_VOICE_DELTA && delta_cb != NULL && msg->data_json != NULL) {
+      /* Deliver live partial/delta ASR frame immediately without reading status.json */
+      g_mutex_unlock (&tok->lock);
+      delta_cb (msg->data_json, delta_ud);
+      return G_SOURCE_REMOVE;
+    } else if (source->refresh_func != NULL && source->pending_refresh_id == 0) {
       source->pending_refresh_id = g_timeout_add (16, on_coalesced_refresh, source);
+    }
   }
   g_mutex_unlock (&tok->lock);
   return G_SOURCE_REMOVE;
 }
 
 static void
-schedule_sse_refresh (HaSseToken *tok)
+schedule_sse_dispatch (HaSseToken *tok, SseMsgKind kind, const char *data_json)
 {
-  HaSseToken *ref = g_atomic_rc_box_acquire (tok);
+  HaSseDispatch *msg = g_new0 (HaSseDispatch, 1);
+  msg->token = g_atomic_rc_box_acquire (tok);
+  msg->kind = kind;
+  msg->data_json = (data_json != NULL && *data_json != '\0') ? g_strdup (data_json) : NULL;
   g_main_context_invoke_full (NULL,
                               G_PRIORITY_DEFAULT,
-                              on_sse_refresh_idle,
-                              ref,
-                              sse_token_unref);
+                              on_sse_dispatch_idle,
+                              msg,
+                              sse_dispatch_free);
 }
 
 static gboolean
@@ -203,23 +260,19 @@ sse_thread_main (gpointer user_data)
   gint64 backoff_s = 1;
 
   while (!g_cancellable_is_cancelled (source->sse_cancellable)) {
-    g_autofree char *host = NULL;
-    guint16 port = 10710;
-    g_autoptr (GSocketClient) client = g_socket_client_new ();
+    g_autofree char *host_hdr = NULL;
     g_autoptr (GSocketConnection) conn = NULL;
     g_autoptr (GError) err = NULL;
 
-    ha_agent_client_resolve_endpoint (&host, &port);
-    g_socket_client_set_timeout (client, 35);
-    conn = g_socket_client_connect_to_host (client, host, port, source->sse_cancellable, &err);
+    conn = ha_agent_client_connect_sync (35, source->sse_cancellable, &host_hdr, &err);
     if (conn != NULL) {
       g_autofree char *req = g_strdup_printf (
         "GET /api/v1/events/stream HTTP/1.1\r\n"
-        "Host: %s:%u\r\n"
+        "Host: %s\r\n"
         "Accept: text/event-stream\r\n"
         "X-Kukui-Client: ha-shell\r\n"
         "Connection: close\r\n\r\n",
-        host, (guint) port);
+        host_hdr != NULL ? host_hdr : "localhost");
       GOutputStream *out = g_io_stream_get_output_stream (G_IO_STREAM (conn));
       if (g_output_stream_write_all (out, req, strlen (req), NULL, source->sse_cancellable, NULL)) {
         g_autoptr (GDataInputStream) in =
@@ -229,10 +282,13 @@ sse_thread_main (gpointer user_data)
           g_data_input_stream_read_line (in, NULL, source->sse_cancellable, NULL);
         if (ha_agent_client_response_succeeded (status_line)) {
           gboolean in_headers = TRUE;
-          gboolean is_status_event = FALSE;
+          g_autofree char *ev_name = NULL;
+          g_autoptr (GString) data_buf = g_string_new ("");
+          const char *transport = (g_strcmp0 (host_hdr, "localhost") == 0) ? "unix" : "tcp";
 
+          g_atomic_int_set (&source->sse_connected, 1);
           ha_log_event (G_LOG_LEVEL_INFO, "ha-status-source", "sse_connected", NULL,
-                        "host=%s port=%u", host, (guint) port);
+                        "transport=%s target=%s", transport, host_hdr != NULL ? host_hdr : "");
           backoff_s = 1;
 
           while (!g_cancellable_is_cancelled (source->sse_cancellable)) {
@@ -246,18 +302,33 @@ sse_thread_main (gpointer user_data)
               continue;
             }
             if (*line == '\0') {
-              if (is_status_event)
-                schedule_sse_refresh (source->sse_token);
-              is_status_event = FALSE;
+              if (ev_name != NULL) {
+                if (g_strcmp0 (ev_name, "voice_delta") == 0)
+                  schedule_sse_dispatch (source->sse_token, SSE_MSG_VOICE_DELTA, data_buf->str);
+                else if (g_strcmp0 (ev_name, "dashboard") == 0)
+                  schedule_sse_dispatch (source->sse_token, SSE_MSG_DASHBOARD, data_buf->str);
+                else if (g_strcmp0 (ev_name, "status") == 0)
+                  schedule_sse_dispatch (source->sse_token, SSE_MSG_STATUS, data_buf->str);
+              }
+              g_clear_pointer (&ev_name, g_free);
+              g_string_truncate (data_buf, 0);
             } else if (g_str_has_prefix (line, "event:")) {
-              const char *ev_name = g_strstrip ((char *) line + 6);
-              is_status_event = (g_strcmp0 (ev_name, "status") == 0);
+              g_free (ev_name);
+              ev_name = g_strdup (g_strstrip ((char *) line + 6));
+            } else if (g_str_has_prefix (line, "data:")) {
+              const char *d = line + 5;
+              if (*d == ' ')
+                d++;
+              if (data_buf->len > 0)
+                g_string_append_c (data_buf, '\n');
+              g_string_append (data_buf, d);
             }
           }
         }
       }
     }
 
+    g_atomic_int_set (&source->sse_connected, 0);
     if (g_cancellable_is_cancelled (source->sse_cancellable))
       break;
     if (!sse_wait_backoff (source, backoff_s * G_USEC_PER_SEC))
@@ -273,7 +344,9 @@ should_start_sse (HaStatusSource *source)
   const char *disable = g_getenv ("HA_SHELL_DISABLE_SSE");
   if (g_strcmp0 (disable, "1") == 0)
     return FALSE;
-  if (g_getenv ("KUKUI_STATUS_MODEL_FILE") != NULL && g_getenv ("KUKUI_AGENT_URL") == NULL)
+  if (g_getenv ("KUKUI_STATUS_MODEL_FILE") != NULL &&
+      g_getenv ("KUKUI_AGENT_URL") == NULL &&
+      g_getenv ("KUKUI_AGENT_SOCKET") == NULL)
     return FALSE;
   (void) source;
   return TRUE;
@@ -385,6 +458,41 @@ ha_status_source_new (HaStatusSourceRefreshFunc refresh_func,
   return source;
 }
 
+void
+ha_status_source_set_voice_delta_callback (HaStatusSource               *source,
+                                           HaStatusSourceVoiceDeltaFunc  delta_func,
+                                           gpointer                      user_data)
+{
+  g_return_if_fail (source != NULL);
+  if (source->sse_token != NULL)
+    g_mutex_lock (&source->sse_token->lock);
+  source->voice_delta_func = delta_func;
+  source->voice_delta_user_data = user_data;
+  if (source->sse_token != NULL)
+    g_mutex_unlock (&source->sse_token->lock);
+}
+
+void
+ha_status_source_set_dashboard_callback (HaStatusSource              *source,
+                                         HaStatusSourceDashboardFunc  dashboard_func,
+                                         gpointer                     user_data)
+{
+  g_return_if_fail (source != NULL);
+  if (source->sse_token != NULL)
+    g_mutex_lock (&source->sse_token->lock);
+  source->dashboard_func = dashboard_func;
+  source->dashboard_user_data = user_data;
+  if (source->sse_token != NULL)
+    g_mutex_unlock (&source->sse_token->lock);
+}
+
+gboolean
+ha_status_source_is_sse_connected (HaStatusSource *source)
+{
+  g_return_val_if_fail (source != NULL, FALSE);
+  return g_atomic_int_get (&source->sse_connected) != 0;
+}
+
 const char *
 ha_status_source_status_path (HaStatusSource *source)
 {
@@ -426,6 +534,7 @@ ha_status_source_free (HaStatusSource *source)
   g_mutex_clear (&source->sse_wait_lock);
 
   g_clear_handle_id (&source->pending_refresh_id, g_source_remove);
+  g_clear_handle_id (&source->pending_dashboard_id, g_source_remove);
   watched_file_clear (&source->model_watch);
   g_clear_pointer (&source->status_path, g_free);
   g_clear_pointer (&source->model_path, g_free);

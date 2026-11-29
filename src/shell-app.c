@@ -31,6 +31,7 @@ struct _HaShellApp {
   HaWallpaper *wallpaper;
   HaDbusCompat *dbus_compat;
   HaStatusSource *status_source;
+  HaStatusModel *status_model;
   HaPresenceSource *presence_source;
   HaLayerTopbar *topbar;
   HaLayerDashboard *dashboard;
@@ -610,35 +611,13 @@ on_dashboard_summary (gboolean    ha_live,
 }
 
 static void
-on_status_changed (gpointer user_data)
+apply_status_model_to_shell (HaShellApp    *shell,
+                             HaStatusModel *model,
+                             gboolean       voice_only)
 {
-  HaShellApp *shell = user_data;
-  gboolean zh = ha_i18n_language_is_zh ();
-  HaStatusFallbacks fallbacks = {
-    .status_service = zh ? "Kukui 状态服务" : "Kukui status service",
-    .service_disconnected = zh ? "服务未连接" : "Service disconnected",
-    .agent_missing = zh ? "显示代理未连接" : "Display agent missing",
-    .wait_docker = zh ? "等待 Docker" : "Waiting for Docker",
-    .ha_wait = zh ? "等待 Home Assistant" : "Waiting for Home Assistant",
-    .rest_not_connected = zh ? "REST 未连接" : "REST disconnected",
-    .wait_voice = zh ? "语音待命" : "Voice ready",
-    .voice_detail = "",
-    .wait_environment = zh ? "环境等待同步" : "Waiting for climate",
-    .environment_detail = "",
-    .not_updated = "",
-    .unavailable = zh ? "不可用" : "Unavailable",
-    .unknown = zh ? "未知" : "Unknown",
-  };
-  g_autoptr (HaStatusModel) model = NULL;
   HaVoiceMotionProfile profile;
 
-  if (shell->status_source == NULL)
-    return;
-
-  model = ha_status_model_new_from_paths (ha_status_source_model_path (shell->status_source),
-                                          ha_status_source_status_path (shell->status_source),
-                                          &fallbacks);
-  if (model == NULL)
+  if (shell == NULL || model == NULL)
     return;
 
   profile = ha_voice_activity_motion_profile_for_model (model);
@@ -659,7 +638,7 @@ on_status_changed (gpointer user_data)
                                    model->voice_event_active);
   }
 
-  if (shell->dashboard != NULL)
+  if (!voice_only && shell->dashboard != NULL)
     ha_layer_dashboard_update_diagnostics (shell->dashboard, model);
 
   if (shell->overlay != NULL) {
@@ -682,21 +661,23 @@ on_status_changed (gpointer user_data)
                   "ha-shell",
                   phase_changed ? "voice_state_changed" : "voice_state_update",
                   model->voice_event_corr_id,
-                  "phase=%s source=%s active=%d has_transcript=%d has_response=%d is_final=%d expires_ms=%" G_GINT64_FORMAT,
+                  "phase=%s source=%s active=%d has_transcript=%d has_response=%d is_final=%d expires_ms=%" G_GINT64_FORMAT " sse_delta=%d",
                   voice_phase,
                   model->voice_event_source != NULL ? model->voice_event_source : "",
                   model->voice_event_active,
                   has_transcript,
                   has_response,
                   model->voice_event_is_final,
-                  model->voice_event_expires_ms);
+                  model->voice_event_expires_ms,
+                  voice_only ? 1 : 0);
     if (phase_changed) {
       g_free (shell->last_voice_phase);
       shell->last_voice_phase = g_strdup (voice_phase);
       shell->last_voice_active = model->voice_event_active;
     }
 
-    ha_layer_overlay_update_status (shell->overlay, model);
+    if (!voice_only)
+      ha_layer_overlay_update_status (shell->overlay, model);
     ha_layer_overlay_update_voice (shell->overlay,
                                    profile,
                                    voice_headline,
@@ -711,6 +692,69 @@ on_status_changed (gpointer user_data)
                                              model->voice_event_active,
                                              model->voice_event_expires_ms);
   }
+}
+
+static void
+on_status_changed (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  gboolean zh = ha_i18n_language_is_zh ();
+  HaStatusFallbacks fallbacks = {
+    .status_service = zh ? "Kukui 状态服务" : "Kukui status service",
+    .service_disconnected = zh ? "服务未连接" : "Service disconnected",
+    .agent_missing = zh ? "显示代理未连接" : "Display agent missing",
+    .wait_docker = zh ? "等待 Docker" : "Waiting for Docker",
+    .ha_wait = zh ? "等待 Home Assistant" : "Waiting for Home Assistant",
+    .rest_not_connected = zh ? "REST 未连接" : "REST disconnected",
+    .wait_voice = zh ? "语音待命" : "Voice ready",
+    .voice_detail = "",
+    .wait_environment = zh ? "环境等待同步" : "Waiting for climate",
+    .environment_detail = "",
+    .not_updated = "",
+    .unavailable = zh ? "不可用" : "Unavailable",
+    .unknown = zh ? "未知" : "Unknown",
+  };
+  HaStatusModel *model = NULL;
+
+  if (shell->status_source == NULL)
+    return;
+
+  model = ha_status_model_new_from_paths (ha_status_source_model_path (shell->status_source),
+                                          ha_status_source_status_path (shell->status_source),
+                                          &fallbacks);
+  if (model == NULL)
+    return;
+
+  g_clear_pointer (&shell->status_model, ha_status_model_free);
+  shell->status_model = model;
+  apply_status_model_to_shell (shell, shell->status_model, FALSE);
+}
+
+static void
+on_voice_delta_received (const char *delta_json, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+
+  if (shell == NULL)
+    return;
+
+  if (shell->status_model != NULL &&
+      ha_status_model_apply_voice_activity_json (shell->status_model,
+                                                 delta_json,
+                                                 g_get_real_time () / 1000)) {
+    apply_status_model_to_shell (shell, shell->status_model, TRUE);
+    return;
+  }
+
+  on_status_changed (shell);
+}
+
+static void
+on_sse_dashboard_changed (gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell != NULL && shell->dashboard != NULL)
+    ha_layer_dashboard_refresh (shell->dashboard);
 }
 
 static void
@@ -889,6 +933,8 @@ on_app_activate (GApplication *gapp, gpointer user_data)
     ha_power_key_start_evdev (shell->power_key);
 
   shell->status_source = ha_status_source_new (on_status_changed, shell);
+  ha_status_source_set_voice_delta_callback (shell->status_source, on_voice_delta_received, shell);
+  ha_status_source_set_dashboard_callback (shell->status_source, on_sse_dashboard_changed, shell);
   on_status_changed (shell);
 
   shell->last_presence_zone = HA_PRESENCE_ZONE_UNKNOWN;
@@ -948,6 +994,7 @@ ha_shell_app_free (HaShellApp *shell)
   g_clear_object (&shell->cancellable);
   g_clear_pointer (&shell->presence_source, ha_presence_source_free);
   g_clear_pointer (&shell->status_source, ha_status_source_free);
+  g_clear_pointer (&shell->status_model, ha_status_model_free);
   g_clear_pointer (&shell->perf, ha_perf_monitor_free);
   g_clear_pointer (&shell->overlay, ha_layer_overlay_free);
   g_clear_pointer (&shell->dashboard, ha_layer_dashboard_free);

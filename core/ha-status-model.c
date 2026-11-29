@@ -502,6 +502,33 @@ load_file_status (HaStatusModel          *model,
   load_fixed_blocks (model);
 }
 
+static void
+apply_voice_activity_object (HaStatusModel *model,
+                             JsonObject    *voice_activity,
+                             gint64         current_ms)
+{
+  gint64 voice_event_expires_ms = 0;
+
+  status_row_clear (&model->voice_event);
+  g_clear_pointer (&model->voice_event_phase, g_free);
+  g_clear_pointer (&model->voice_event_source, g_free);
+  g_clear_pointer (&model->voice_event_transcript, g_free);
+  g_clear_pointer (&model->voice_event_response, g_free);
+  g_clear_pointer (&model->voice_event_corr_id, g_free);
+
+  load_json_row (&model->voice_event, voice_activity, "ok", "");
+  model->voice_event_phase = json_object_dup_string_member_or (voice_activity, "phase", "idle");
+  model->voice_event_source = json_object_dup_string_member_or (voice_activity, "source", "");
+  model->voice_event_transcript = json_object_dup_string_member_or (voice_activity, "transcript", "");
+  model->voice_event_response = json_object_dup_string_member_or (voice_activity, "response", "");
+  model->voice_event_corr_id = json_object_dup_string_member_or (voice_activity, "corr_id", "");
+  model->voice_event_is_final = json_object_get_boolean_member_or (voice_activity, "is_final", FALSE);
+  voice_event_expires_ms = json_object_get_int64_member_or (voice_activity, "expires_ms", 0);
+  model->voice_event_expires_ms = voice_event_expires_ms;
+  model->voice_event_active = voice_event_expires_ms > current_ms;
+  load_json_voice_motion (model, voice_activity);
+}
+
 static gboolean
 load_json_status (HaStatusModel          *model,
                   const char             *path,
@@ -515,7 +542,6 @@ load_json_status (HaStatusModel          *model,
   JsonObject *system;
   JsonObject *voice_activity;
   JsonObject *ambient;
-  gint64 voice_event_expires_ms = 0;
 
   if (path == NULL || *path == '\0')
     return FALSE;
@@ -556,17 +582,7 @@ load_json_status (HaStatusModel          *model,
   load_json_row (&model->voice_audio,
                  json_object_get_object_member_or_null (json_object_get_object_member_or_null (root, "optional_rows"), "voice_audio"),
                  "warning", fallbacks->unavailable);
-  load_json_row (&model->voice_event, voice_activity, "ok", "");
-  model->voice_event_phase = json_object_dup_string_member_or (voice_activity, "phase", "idle");
-  model->voice_event_source = json_object_dup_string_member_or (voice_activity, "source", "");
-  model->voice_event_transcript = json_object_dup_string_member_or (voice_activity, "transcript", "");
-  model->voice_event_response = json_object_dup_string_member_or (voice_activity, "response", "");
-  model->voice_event_corr_id = json_object_dup_string_member_or (voice_activity, "corr_id", "");
-  model->voice_event_is_final = json_object_get_boolean_member_or (voice_activity, "is_final", FALSE);
-  voice_event_expires_ms = json_object_get_int64_member_or (voice_activity, "expires_ms", 0);
-  model->voice_event_expires_ms = voice_event_expires_ms;
-  model->voice_event_active = voice_event_expires_ms > current_ms;
-  load_json_voice_motion (model, voice_activity);
+  apply_voice_activity_object (model, voice_activity, current_ms);
   model->focused_block_id = json_object_dup_string_member_or (root, "focused_block_id", "");
   if (model->focused_block_id != NULL && *model->focused_block_id == '\0')
     g_clear_pointer (&model->focused_block_id, g_free);
@@ -576,6 +592,49 @@ load_json_status (HaStatusModel          *model,
   load_json_actions (model, root);
   load_json_blocks (model, root);
 
+  return TRUE;
+}
+
+gboolean
+ha_status_model_apply_voice_activity_json (HaStatusModel *model,
+                                           const char    *json_str,
+                                           gint64         current_ms)
+{
+  g_autoptr (JsonParser) parser = NULL;
+  JsonNode *root_node;
+  JsonObject *root;
+  JsonObject *va_obj;
+
+  if (model == NULL || json_str == NULL || *json_str == '\0')
+    return FALSE;
+
+  parser = json_parser_new ();
+  if (!json_parser_load_from_data (parser, json_str, -1, NULL))
+    return FALSE;
+
+  root_node = json_parser_get_root (parser);
+  if (root_node == NULL || !JSON_NODE_HOLDS_OBJECT (root_node))
+    return FALSE;
+
+  root = json_node_get_object (root_node);
+  if (json_object_has_member (root, "voice_activity"))
+    va_obj = json_object_get_object_member_or_null (root, "voice_activity");
+  else
+    va_obj = root;
+
+  apply_voice_activity_object (model, va_obj, current_ms > 0 ? current_ms : g_get_real_time () / 1000);
+  g_clear_pointer (&model->focused_block_id, g_free);
+  if (model->voice_event_active) {
+    model->focused_block_id = g_strdup ("voice_activity");
+  } else if (model->blocks != NULL) {
+    const HaStatusBlock *best = NULL;
+    for (guint i = 0; i < model->blocks->len; i++) {
+      const HaStatusBlock *b = g_ptr_array_index (model->blocks, i);
+      if (g_strcmp0 (b->row.status, "ok") != 0 && (best == NULL || b->priority > best->priority))
+        best = b;
+    }
+    model->focused_block_id = g_strdup (best != NULL ? best->block_id : "environment");
+  }
   return TRUE;
 }
 

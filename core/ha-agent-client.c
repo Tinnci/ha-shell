@@ -1,5 +1,6 @@
 #include "ha-agent-client.h"
 
+#include <gio/gunixsocketaddress.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -7,6 +8,50 @@ typedef struct {
   char *path;
   char *json;
 } AgentRequest;
+
+static gboolean
+has_explicit_tcp_env (void)
+{
+  const char *v;
+  v = g_getenv ("KUKUI_AGENT_URL");
+  if (v != NULL && *v != '\0')
+    return TRUE;
+  v = g_getenv ("KUKUI_AGENT_HOST");
+  if (v != NULL && *v != '\0')
+    return TRUE;
+  v = g_getenv ("KUKUI_AGENT_PORT");
+  return (v != NULL && *v != '\0');
+}
+
+char *
+ha_agent_client_resolve_unix_socket (void)
+{
+  const char *env_sock = g_getenv ("KUKUI_AGENT_SOCKET");
+  const char *runtime_dir;
+  g_autofree char *candidate = NULL;
+
+  if (env_sock != NULL) {
+    if (*env_sock == '\0' ||
+        g_ascii_strcasecmp (env_sock, "none") == 0 ||
+        g_ascii_strcasecmp (env_sock, "off") == 0 ||
+        g_strcmp0 (env_sock, "0") == 0)
+      return NULL;
+    return g_strdup (env_sock);
+  }
+
+  if (has_explicit_tcp_env ())
+    return NULL;
+
+  runtime_dir = g_get_user_runtime_dir ();
+  if (runtime_dir == NULL || *runtime_dir == '\0')
+    return NULL;
+
+  candidate = g_build_filename (runtime_dir, "kukui-display", "agent.sock", NULL);
+  if (g_file_test (candidate, G_FILE_TEST_EXISTS))
+    return g_steal_pointer (&candidate);
+
+  return NULL;
+}
 
 static void
 resolve_agent_endpoint (char **host_out, guint16 *port_out)
@@ -41,6 +86,46 @@ void
 ha_agent_client_resolve_endpoint (char **host_out, guint16 *port_out)
 {
   resolve_agent_endpoint (host_out, port_out);
+}
+
+GSocketConnection *
+ha_agent_client_connect_sync (guint          timeout_s,
+                              GCancellable  *cancellable,
+                              char         **host_header_out,
+                              GError       **error)
+{
+  g_autoptr (GSocketClient) client = g_socket_client_new ();
+  g_autofree char *sock_path = ha_agent_client_resolve_unix_socket ();
+  g_autofree char *host = NULL;
+  guint16 port = 10710;
+  GSocketConnection *conn = NULL;
+
+  g_socket_client_set_timeout (client, timeout_s);
+
+  if (sock_path != NULL) {
+    g_autoptr (GSocketAddress) addr = g_unix_socket_address_new (sock_path);
+    g_autoptr (GError) uds_err = NULL;
+    conn = g_socket_client_connect (client, G_SOCKET_CONNECTABLE (addr), cancellable, &uds_err);
+    if (conn != NULL) {
+      GSocket *sock = g_socket_connection_get_socket (conn);
+      if (sock != NULL && timeout_s > 0)
+        g_socket_set_timeout (sock, timeout_s);
+      if (host_header_out != NULL)
+        *host_header_out = g_strdup ("localhost");
+      return conn;
+    }
+    if (g_cancellable_is_cancelled (cancellable)) {
+      if (error != NULL)
+        *error = g_steal_pointer (&uds_err);
+      return NULL;
+    }
+  }
+
+  resolve_agent_endpoint (&host, &port);
+  conn = g_socket_client_connect_to_host (client, host, port, cancellable, error);
+  if (conn != NULL && host_header_out != NULL)
+    *host_header_out = g_strdup_printf ("%s:%u", host, (guint) port);
+  return conn;
 }
 
 char *
@@ -93,11 +178,9 @@ agent_request_thread (GTask        *task,
                       GCancellable *cancellable)
 {
   AgentRequest *request = task_data;
-  g_autoptr (GSocketClient) client = NULL;
   g_autoptr (GSocketConnection) connection = NULL;
   g_autoptr (GError) error = NULL;
-  g_autofree char *host = NULL;
-  guint16 port = 10710;
+  g_autofree char *host_hdr = NULL;
   g_autofree char *payload = NULL;
   GOutputStream *stream;
   g_autoptr (GDataInputStream) input = NULL;
@@ -105,10 +188,7 @@ agent_request_thread (GTask        *task,
 
   (void) source_object;
 
-  resolve_agent_endpoint (&host, &port);
-  client = g_socket_client_new ();
-  g_socket_client_set_timeout (client, 5);
-  connection = g_socket_client_connect_to_host (client, host, port, cancellable, &error);
+  connection = ha_agent_client_connect_sync (5, cancellable, &host_hdr, &error);
   if (connection == NULL) {
     g_task_return_error (task, g_steal_pointer (&error));
     return;

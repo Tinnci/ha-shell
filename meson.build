@@ -9,6 +9,7 @@ cc = meson.get_compiler('c')
 math_dep = cc.find_library('m', required: false)
 glib_dep = dependency('glib-2.0')
 gio_dep = dependency('gio-2.0')
+gio_unix_dep = dependency('gio-unix-2.0')
 json_glib_dep = dependency('json-glib-1.0')
 cairo_dep = dependency('cairo')
 layer_shell_dep = dependency('gtk4-layer-shell-0')
@@ -55,13 +56,13 @@ ha_core_lib = static_library(
   'ha-core',
   core_sources,
   include_directories: include_directories('core'),
-  dependencies: [glib_dep, gio_dep, json_glib_dep, cairo_dep, math_dep],
+  dependencies: [glib_dep, gio_dep, gio_unix_dep, json_glib_dep, cairo_dep, math_dep],
 )
 
 ha_core_dep = declare_dependency(
   link_with: ha_core_lib,
   include_directories: include_directories('core'),
-  dependencies: [glib_dep, gio_dep, json_glib_dep, cairo_dep, math_dep],
+  dependencies: [glib_dep, gio_dep, gio_unix_dep, json_glib_dep, cairo_dep, math_dep],
 )
 
 shell_sources = [

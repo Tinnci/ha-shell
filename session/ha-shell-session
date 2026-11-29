@@ -14,6 +14,9 @@ HA_SHELL_BIN="${HA_SHELL_BIN:-/usr/bin/ha-shell}"
 
 if [ "${1:-}" = "--inner" ]; then
   export XDG_CURRENT_DESKTOP="HA-Shell"
+  export GTK_USE_PORTAL=0
+  export GDK_DEBUG=no-portals
+  export GIO_USE_PORTALS=0
   if command -v systemctl >/dev/null 2>&1; then
     systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR 2>/dev/null || true
     systemctl --user start pipewire.service pipewire-pulse.service wireplumber.service kukui-display-agent.service wyoming-satellite.service 2>/dev/null || true

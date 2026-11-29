@@ -7,6 +7,7 @@
 #include "ha-voice-motion.h"
 
 #include <cairo.h>
+#include <gio/gunixsocketaddress.h>
 #include <glib/gstdio.h>
 #include <string.h>
 
@@ -342,6 +343,164 @@ test_symlink_watch_and_runtime_resolution (void)
   g_rmdir (tmp_root);
 }
 
+typedef struct {
+  int status_hits;
+  int delta_hits;
+  int dashboard_hits;
+  char *last_delta_json;
+} SseTestState;
+
+static void
+on_test_sse_status (gpointer user_data)
+{
+  SseTestState *st = user_data;
+  st->status_hits++;
+}
+
+static void
+on_test_sse_delta (const char *delta_json, gpointer user_data)
+{
+  SseTestState *st = user_data;
+  st->delta_hits++;
+  g_free (st->last_delta_json);
+  st->last_delta_json = g_strdup (delta_json);
+}
+
+static void
+on_test_sse_dashboard (gpointer user_data)
+{
+  SseTestState *st = user_data;
+  st->dashboard_hits++;
+}
+
+static gboolean
+on_test_uds_incoming (GSocketService    *service,
+                      GSocketConnection *conn,
+                      GObject           *source_object,
+                      gpointer           user_data)
+{
+  GOutputStream *out = g_io_stream_get_output_stream (G_IO_STREAM (conn));
+  static const char *sse_payload =
+    "HTTP/1.1 200 OK\r\n"
+    "Content-Type: text/event-stream\r\n"
+    "Connection: close\r\n\r\n"
+    "event: status\n"
+    "data: {\"seq\":1,\"phase\":\"listening\"}\n\n"
+    "event: voice_delta\n"
+    "data: {\"seq\":2,\"voice_activity\":{\"phase\":\"stt\",\"status\":\"ok\",\"summary\":\"打开灯\",\"transcript\":\"打开灯\",\"expires_ms\":9999999999999}}\n\n"
+    "event: dashboard\n"
+    "data: {\"seq\":3,\"source\":\"dashboard\"}\n\n";
+  (void) service;
+  (void) source_object;
+  (void) user_data;
+  g_output_stream_write_all (out, sse_payload, strlen (sse_payload), NULL, NULL, NULL);
+  g_output_stream_flush (out, NULL, NULL);
+  /* Hold stream open slightly so client reads cleanly before EOF */
+  g_usleep (40 * 1000);
+  return TRUE;
+}
+
+static void
+test_voice_delta_and_uds_sse (void)
+{
+  g_autofree char *tmp_root = g_dir_make_tmp ("ha-sse-test-XXXXXX", NULL);
+  g_autofree char *sock_path = g_build_filename (tmp_root, "agent.sock", NULL);
+  g_autofree char *json_path = g_build_filename (tmp_root, "status.json", NULL);
+  g_autoptr (HaStatusModel) model = NULL;
+  HaStatusFallbacks fb = {
+    .status_service = "Svc",
+    .service_disconnected = "Down",
+    .agent_missing = "NoAgent",
+    .wait_docker = "Wait",
+    .ha_wait = "WaitHA",
+    .rest_not_connected = "NoREST",
+    .wait_voice = "Voice",
+    .voice_detail = "",
+    .wait_environment = "Env",
+    .environment_detail = "",
+    .not_updated = "",
+    .unavailable = "N/A",
+    .unknown = "Unknown",
+  };
+
+  /* 1. Resolve UDS override vs disabled */
+  g_setenv ("KUKUI_AGENT_SOCKET", sock_path, TRUE);
+  {
+    g_autofree char *resolved = ha_agent_client_resolve_unix_socket ();
+    g_assert_cmpstr (resolved, ==, sock_path);
+  }
+  g_setenv ("KUKUI_AGENT_SOCKET", "none", TRUE);
+  g_assert_null (ha_agent_client_resolve_unix_socket ());
+
+  /* 2. Apply inline voice delta directly to HaStatusModel */
+  g_assert_true (g_file_set_contents (json_path,
+    "{\"schema_version\":1,\"system\":{\"status\":\"ok\",\"summary\":\"OK\",\"updated\":\"12:00\"},"
+    "\"rows\":{\"docker\":{\"status\":\"ok\",\"summary\":\"D\",\"detail\":\"\"},"
+    "\"homeassistant\":{\"status\":\"ok\",\"summary\":\"H\",\"detail\":\"\"},"
+    "\"voice\":{\"status\":\"ok\",\"summary\":\"V\",\"detail\":\"\"},"
+    "\"environment\":{\"status\":\"ok\",\"summary\":\"E\",\"detail\":\"\"}}}",
+    -1, NULL));
+  model = ha_status_model_new_from_paths_at_time (json_path, NULL, &fb, 1000);
+  g_assert_nonnull (model);
+  g_assert_false (model->voice_event_active);
+  g_assert_false (ha_status_model_apply_voice_activity_json (model, "{bad", 1000));
+  g_assert_true (ha_status_model_apply_voice_activity_json (
+    model,
+    "{\"seq\":5,\"voice_activity\":{\"phase\":\"stt\",\"status\":\"ok\",\"summary\":\"你好\","
+    "\"transcript\":\"你好\",\"is_final\":false,\"expires_ms\":5000,\"corr_id\":\"c1\"}}",
+    1000));
+  g_assert_true (model->voice_event_active);
+  g_assert_cmpstr (model->voice_event_phase, ==, "stt");
+  g_assert_cmpstr (model->voice_event_transcript, ==, "你好");
+  g_assert_cmpstr (model->focused_block_id, ==, "voice_activity");
+
+  /* 3. Live UDS SSE stream dispatching status + voice_delta + dashboard */
+  g_autoptr (GSocketService) svc = g_socket_service_new ();
+  g_autoptr (GSocketAddress) addr = g_unix_socket_address_new (sock_path);
+  g_autoptr (GError) err = NULL;
+  SseTestState st = { 0 };
+  HaStatusSource *src;
+
+  g_assert_true (g_socket_listener_add_address (G_SOCKET_LISTENER (svc),
+                                                addr,
+                                                G_SOCKET_TYPE_STREAM,
+                                                G_SOCKET_PROTOCOL_DEFAULT,
+                                                NULL,
+                                                NULL,
+                                                &err));
+  g_assert_no_error (err);
+  g_signal_connect (svc, "incoming", G_CALLBACK (on_test_uds_incoming), NULL);
+  g_socket_service_start (svc);
+
+  g_setenv ("KUKUI_AGENT_SOCKET", sock_path, TRUE);
+  g_setenv ("KUKUI_STATUS_MODEL_FILE", json_path, TRUE);
+  src = ha_status_source_new (on_test_sse_status, &st);
+  ha_status_source_set_voice_delta_callback (src, on_test_sse_delta, &st);
+  ha_status_source_set_dashboard_callback (src, on_test_sse_dashboard, &st);
+
+  gint64 deadline = g_get_monotonic_time () + 1500 * 1000;
+  while ((st.status_hits == 0 || st.delta_hits == 0 || st.dashboard_hits == 0) &&
+         g_get_monotonic_time () < deadline) {
+    while (g_main_context_pending (NULL))
+      g_main_context_iteration (NULL, FALSE);
+    g_usleep (5000);
+  }
+  g_assert_cmpint (st.status_hits, >=, 1);
+  g_assert_cmpint (st.delta_hits, >=, 1);
+  g_assert_cmpint (st.dashboard_hits, >=, 1);
+  g_assert_nonnull (st.last_delta_json);
+  g_assert_nonnull (strstr (st.last_delta_json, "\"打开灯\""));
+
+  ha_status_source_free (src);
+  g_socket_service_stop (svc);
+  g_unsetenv ("KUKUI_AGENT_SOCKET");
+  g_unsetenv ("KUKUI_STATUS_MODEL_FILE");
+  g_free (st.last_delta_json);
+  g_unlink (sock_path);
+  g_unlink (json_path);
+  g_rmdir (tmp_root);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -352,5 +511,6 @@ main (int argc, char **argv)
   g_test_add_func ("/ha-core/voice-motion-cairo", test_voice_motion_cairo);
   g_test_add_func ("/ha-core/edge-cases", test_dashboard_and_status_edge_cases);
   g_test_add_func ("/ha-core/symlink-watch", test_symlink_watch_and_runtime_resolution);
+  g_test_add_func ("/ha-core/voice-delta-uds-sse", test_voice_delta_and_uds_sse);
   return g_test_run ();
 }

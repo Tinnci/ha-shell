@@ -5,6 +5,8 @@
 typedef struct _HaStatusSource HaStatusSource;
 
 typedef void (*HaStatusSourceRefreshFunc) (gpointer user_data);
+typedef void (*HaStatusSourceVoiceDeltaFunc) (const char *delta_json, gpointer user_data);
+typedef void (*HaStatusSourceDashboardFunc) (gpointer user_data);
 
 char *ha_status_source_default_path (void);
 
@@ -18,6 +20,16 @@ gboolean ha_status_source_monitor_event_should_refresh (GFileMonitorEvent event_
 
 HaStatusSource *ha_status_source_new (HaStatusSourceRefreshFunc refresh_func,
                                       gpointer                  user_data);
+
+void ha_status_source_set_voice_delta_callback (HaStatusSource               *source,
+                                                HaStatusSourceVoiceDeltaFunc  delta_func,
+                                                gpointer                      user_data);
+
+void ha_status_source_set_dashboard_callback (HaStatusSource              *source,
+                                              HaStatusSourceDashboardFunc  dashboard_func,
+                                              gpointer                     user_data);
+
+gboolean ha_status_source_is_sse_connected (HaStatusSource *source);
 
 const char *ha_status_source_status_path (HaStatusSource *source);
 
