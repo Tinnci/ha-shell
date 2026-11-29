@@ -56,9 +56,11 @@ typedef struct {
   char *voice_event_phase;
   char *voice_event_source;
   char *voice_event_transcript;
+  char *voice_event_response;
   char *voice_event_corr_id;
   gboolean voice_event_is_final;
   gboolean voice_event_active;
+  gint64 voice_event_expires_ms;
   HaStatusVoiceMotion voice_motion;
   char *focused_block_id;
   char *ambient_palette;

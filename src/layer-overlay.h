@@ -83,6 +83,15 @@ void ha_layer_overlay_set_voice_transcript_state (HaLayerOverlay *overlay,
                                                   gboolean        has_transcript,
                                                   gboolean        is_final);
 
+void ha_layer_overlay_set_voice_turn_content (HaLayerOverlay *overlay,
+                                              const char     *user_query,
+                                              const char     *assistant_response,
+                                              const char     *phase,
+                                              gboolean        has_transcript,
+                                              gboolean        is_final,
+                                              gboolean        active,
+                                              gint64          expires_ms);
+
 void ha_layer_overlay_update_status (HaLayerOverlay *overlay, const HaStatusModel *model);
 void ha_layer_overlay_sync_brightness (HaLayerOverlay *overlay, int brightness);
 void ha_layer_overlay_set_perf_callback (HaLayerOverlay *overlay,

@@ -1438,7 +1438,22 @@ progressbar.hv-cal-progress progress {
 }
 
 .hv-voice-transcript-stage {
-  min-height: 112px;
+  min-height: 124px;
+}
+
+.hv-voice-user-query {
+  font-size: 14px;
+  font-weight: 500;
+  color: rgba(230, 240, 255, 0.72);
+  padding: 2px 10px;
+}
+
+.hv-voice-transcript.hv-voice-response {
+  font-size: 22px;
+  font-weight: 560;
+  letter-spacing: -0.015em;
+  font-variation-settings: "wght" 560, "wdth" 96, "opsz" 24;
+  color: #ffffff;
 }
 
 .hv-voice-active-bar {

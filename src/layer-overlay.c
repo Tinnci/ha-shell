@@ -513,6 +513,7 @@ struct _HaLayerOverlay {
   GtkWidget *voice_phase_pill;
   GtkWidget *voice_phase_dot;
   GtkLabel *voice_phase_label;
+  GtkLabel *voice_user_query;
   GtkLabel *voice_summary;
   GtkLabel *voice_detail;
   GtkWidget *voice_chips_box;
@@ -524,6 +525,7 @@ struct _HaLayerOverlay {
   gboolean voice_auto_opened;
   gboolean voice_saw_non_idle;
   guint voice_auto_hide_id;
+  guint voice_expiry_id;
   GtkWidget *recents_section;
   GtkWidget *recents_box;
   GtkSearchEntry *apps_search;
@@ -2101,12 +2103,21 @@ build_voice_page (HaLayerOverlay *overlay)
   gtk_drawing_area_set_content_height (overlay->voice_canvas, HA_VOICE_MOTION_SURFACE_HEIGHT);
   gtk_drawing_area_set_draw_func (overlay->voice_canvas, on_voice_draw, overlay, NULL);
 
+  overlay->voice_user_query = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->voice_user_query), "hv-voice-user-query");
+  gtk_label_set_xalign (overlay->voice_user_query, 0.5f);
+  gtk_label_set_justify (overlay->voice_user_query, GTK_JUSTIFY_CENTER);
+  gtk_label_set_wrap (overlay->voice_user_query, TRUE);
+  gtk_label_set_lines (overlay->voice_user_query, 2);
+  gtk_label_set_ellipsize (overlay->voice_user_query, PANGO_ELLIPSIZE_END);
+  gtk_widget_set_visible (GTK_WIDGET (overlay->voice_user_query), FALSE);
+
   overlay->voice_summary = GTK_LABEL (gtk_label_new (zh ? "语音助手已就绪" : "Voice assistant ready"));
   gtk_widget_add_css_class (GTK_WIDGET (overlay->voice_summary), "hv-voice-transcript");
   gtk_label_set_xalign (overlay->voice_summary, 0.5f);
   gtk_label_set_justify (overlay->voice_summary, GTK_JUSTIFY_CENTER);
   gtk_label_set_wrap (overlay->voice_summary, TRUE);
-  gtk_label_set_lines (overlay->voice_summary, 4);
+  gtk_label_set_lines (overlay->voice_summary, 5);
   gtk_label_set_ellipsize (overlay->voice_summary, PANGO_ELLIPSIZE_END);
 
   overlay->voice_detail = GTK_LABEL (gtk_label_new (zh ? "说唤醒词开始对话，或点按下方快捷入口" : "Say the wake word to talk, or tap a shortcut below"));
@@ -2121,6 +2132,7 @@ build_voice_page (HaLayerOverlay *overlay)
   gtk_widget_set_valign (transcript_box, GTK_ALIGN_CENTER);
   gtk_widget_set_margin_start (transcript_box, 12);
   gtk_widget_set_margin_end (transcript_box, 12);
+  gtk_box_append (GTK_BOX (transcript_box), GTK_WIDGET (overlay->voice_user_query));
   gtk_box_append (GTK_BOX (transcript_box), GTK_WIDGET (overlay->voice_summary));
   gtk_box_append (GTK_BOX (transcript_box), GTK_WIDGET (overlay->voice_detail));
 
@@ -3218,6 +3230,7 @@ ha_layer_overlay_free (HaLayerOverlay *overlay)
   if (overlay->wallpaper != NULL && overlay->wp_listener_id != 0)
     ha_wallpaper_remove_listener (overlay->wallpaper, overlay->wp_listener_id);
   g_clear_handle_id (&overlay->voice_auto_hide_id, g_source_remove);
+  g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
   if (overlay->voice_redraw_id != 0) {
     if (overlay->voice_canvas != NULL)
       gtk_widget_remove_tick_callback (GTK_WIDGET (overlay->voice_canvas), overlay->voice_redraw_id);
@@ -3674,6 +3687,8 @@ ha_layer_overlay_hide (HaLayerOverlay *overlay)
   overlay->voice_auto_opened = FALSE;
   overlay->voice_saw_non_idle = FALSE;
   g_clear_handle_id (&overlay->voice_auto_hide_id, g_source_remove);
+  g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
+  g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
   g_clear_pointer (&overlay->active_device_id, g_free);
   sync_voice_timer (overlay);
   if (overlay->windowed)
@@ -4033,6 +4048,7 @@ ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
   if (active && profile != HA_VOICE_MOTION_IDLE) {
     overlay->voice_saw_non_idle = TRUE;
     g_clear_handle_id (&overlay->voice_auto_hide_id, g_source_remove);
+  g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
   }
 
   if (active && (overlay->mode == HA_OVERLAY_MODE_NONE || overlay->mode == HA_OVERLAY_MODE_STANDBY)) {
@@ -4046,11 +4062,83 @@ ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
         overlay->voice_saw_non_idle &&
         profile == HA_VOICE_MOTION_IDLE &&
         overlay->voice_auto_hide_id == 0)
-      overlay->voice_auto_hide_id = g_timeout_add (1200, on_voice_auto_hide, overlay);
+      overlay->voice_auto_hide_id = g_timeout_add (2600, on_voice_auto_hide, overlay);
     sync_voice_timer (overlay);
     if (overlay->mode == HA_OVERLAY_MODE_VOICE && (profile_changed || overlay->voice_redraw_id == 0))
       gtk_widget_queue_draw (GTK_WIDGET (overlay->voice_canvas));
   }
+}
+
+static gboolean
+on_voice_expiry_timeout (gpointer user_data)
+{
+  HaLayerOverlay *overlay = user_data;
+  gboolean auto_dismiss;
+
+  overlay->voice_expiry_id = 0;
+  auto_dismiss = (overlay->mode == HA_OVERLAY_MODE_VOICE && overlay->voice_auto_opened);
+  if (overlay->voice_user_query != NULL)
+    gtk_widget_set_visible (GTK_WIDGET (overlay->voice_user_query), FALSE);
+  if (overlay->voice_summary != NULL)
+    gtk_widget_remove_css_class (GTK_WIDGET (overlay->voice_summary), "hv-voice-response");
+  ha_layer_overlay_update_voice (overlay, HA_VOICE_MOTION_IDLE, NULL, NULL, !auto_dismiss);
+  return G_SOURCE_REMOVE;
+}
+
+void
+ha_layer_overlay_set_voice_turn_content (HaLayerOverlay *overlay,
+                                         const char     *user_query,
+                                         const char     *assistant_response,
+                                         const char     *phase,
+                                         gboolean        has_transcript,
+                                         gboolean        is_final,
+                                         gboolean        active,
+                                         gint64          expires_ms)
+{
+  gboolean zh = ha_i18n_language_is_zh ();
+  gboolean has_query = (user_query != NULL && *user_query != '\0');
+  gboolean has_resp = (assistant_response != NULL && *assistant_response != '\0');
+
+  g_return_if_fail (overlay != NULL);
+
+  g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
+  if (active && expires_ms > 0) {
+    gint64 now_ms = g_get_real_time () / 1000;
+    gint64 rem_ms = CLAMP (expires_ms - now_ms, 200, 125000);
+    overlay->voice_expiry_id = g_timeout_add ((guint) (rem_ms + 150), on_voice_expiry_timeout, overlay);
+  }
+
+  if (active && has_resp) {
+    if (overlay->voice_user_query != NULL) {
+      if (has_query) {
+        g_autofree char *quoted = g_strdup_printf ("“%s”", user_query);
+        if (g_strcmp0 (gtk_label_get_text (overlay->voice_user_query), quoted) != 0)
+          gtk_label_set_text (overlay->voice_user_query, quoted);
+        gtk_widget_set_visible (GTK_WIDGET (overlay->voice_user_query), TRUE);
+      } else {
+        gtk_widget_set_visible (GTK_WIDGET (overlay->voice_user_query), FALSE);
+      }
+    }
+    if (overlay->voice_summary != NULL) {
+      gtk_widget_remove_css_class (GTK_WIDGET (overlay->voice_summary), "hv-voice-live-partial");
+      gtk_widget_remove_css_class (GTK_WIDGET (overlay->voice_summary), "hv-voice-live-final");
+      gtk_widget_add_css_class (GTK_WIDGET (overlay->voice_summary), "hv-voice-response");
+    }
+    overlay->voice_live_synced = FALSE;
+    if (overlay->voice_phase_label != NULL && g_strcmp0 (phase, "playback_finished") == 0) {
+      const char *done_lbl = zh ? "播报完成" : "Done";
+      if (g_strcmp0 (gtk_label_get_text (overlay->voice_phase_label), done_lbl) != 0)
+        gtk_label_set_text (overlay->voice_phase_label, done_lbl);
+    }
+    return;
+  }
+
+  if (overlay->voice_user_query != NULL)
+    gtk_widget_set_visible (GTK_WIDGET (overlay->voice_user_query), FALSE);
+  if (overlay->voice_summary != NULL)
+    gtk_widget_remove_css_class (GTK_WIDGET (overlay->voice_summary), "hv-voice-response");
+
+  ha_layer_overlay_set_voice_transcript_state (overlay, has_transcript && active, is_final);
 }
 
 void

@@ -643,9 +643,11 @@ on_status_changed (gpointer user_data)
 
   if (shell->topbar != NULL) {
     const char *topbar_voice = model->voice_event_active
-      ? ((model->voice_event_transcript != NULL && *model->voice_event_transcript != '\0')
-         ? model->voice_event_transcript
-         : (model->voice_event.summary != NULL ? model->voice_event.summary : model->voice.summary))
+      ? ((model->voice_event_response != NULL && *model->voice_event_response != '\0')
+         ? model->voice_event_response
+         : ((model->voice_event_transcript != NULL && *model->voice_event_transcript != '\0')
+            ? model->voice_event_transcript
+            : (model->voice_event.summary != NULL ? model->voice_event.summary : model->voice.summary)))
       : model->voice.summary;
     ha_layer_topbar_update_status (shell->topbar,
                                    shell->ha_live,
@@ -659,12 +661,16 @@ on_status_changed (gpointer user_data)
     ha_layer_dashboard_update_diagnostics (shell->dashboard, model);
 
   if (shell->overlay != NULL) {
-    const char *voice_headline =
-      (model->voice_event_transcript != NULL && *model->voice_event_transcript != '\0')
-      ? model->voice_event_transcript
-      : (model->voice_event.summary != NULL ? model->voice_event.summary : model->voice.summary);
     gboolean has_transcript =
       (model->voice_event_transcript != NULL && *model->voice_event_transcript != '\0');
+    gboolean has_response =
+      (model->voice_event_response != NULL && *model->voice_event_response != '\0');
+    const char *voice_headline =
+      has_response
+      ? model->voice_event_response
+      : (has_transcript
+         ? model->voice_event_transcript
+         : (model->voice_event.summary != NULL ? model->voice_event.summary : model->voice.summary));
 
     ha_layer_overlay_update_status (shell->overlay, model);
     ha_layer_overlay_update_voice (shell->overlay,
@@ -672,9 +678,14 @@ on_status_changed (gpointer user_data)
                                    voice_headline,
                                    model->voice_event.detail != NULL ? model->voice_event.detail : model->voice.detail,
                                    model->voice_event_active);
-    ha_layer_overlay_set_voice_transcript_state (shell->overlay,
-                                                 has_transcript && model->voice_event_active,
-                                                 model->voice_event_is_final);
+    ha_layer_overlay_set_voice_turn_content (shell->overlay,
+                                             model->voice_event_transcript,
+                                             model->voice_event_response,
+                                             model->voice_event_phase,
+                                             has_transcript,
+                                             model->voice_event_is_final,
+                                             model->voice_event_active,
+                                             model->voice_event_expires_ms);
   }
 }
 

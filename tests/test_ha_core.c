@@ -67,10 +67,11 @@ test_status_model_parse (void)
     "  \"voice_activity\": {"
     "    \"phase\": \"stt\","
     "    \"status\": \"ok\","
-    "    \"summary\": \"打开客厅灯\","
+    "    \"summary\": \"已为您打开客厅灯。\","
     "    \"detail\": \"正在识别\","
     "    \"source\": \"doubao_asr\","
     "    \"transcript\": \"打开客厅灯\","
+    "    \"response\": \"已为您打开客厅灯。\","
     "    \"is_final\": true,"
     "    \"corr_id\": \"abcd1234\","
     "    \"expires_ms\": 9999999999999"
@@ -104,7 +105,9 @@ test_status_model_parse (void)
   g_assert_true (model->voice_event_active);
   g_assert_cmpstr (model->voice_event_source, ==, "doubao_asr");
   g_assert_cmpstr (model->voice_event_transcript, ==, "打开客厅灯");
+  g_assert_cmpstr (model->voice_event_response, ==, "已为您打开客厅灯。");
   g_assert_cmpstr (model->voice_event_corr_id, ==, "abcd1234");
+  g_assert_cmpint (model->voice_event_expires_ms, ==, G_GINT64_CONSTANT (9999999999999));
   g_assert_true (model->voice_event_is_final);
   g_remove (tmp_path);
 }
