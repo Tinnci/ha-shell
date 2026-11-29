@@ -153,12 +153,41 @@ ha_log_glib_writer (GLogLevelFlags   log_level,
   return G_LOG_WRITER_HANDLED;
 }
 
+static int
+rank_from_name (const char *name)
+{
+  if (name == NULL || *name == '\0')
+    return -1;
+  if (g_ascii_strcasecmp (name, "debug") == 0)
+    return 3;
+  if (g_ascii_strcasecmp (name, "info") == 0 || g_ascii_strcasecmp (name, "message") == 0)
+    return 2;
+  if (g_ascii_strcasecmp (name, "warning") == 0 || g_ascii_strcasecmp (name, "warn") == 0)
+    return 1;
+  if (g_ascii_strcasecmp (name, "error") == 0 || g_ascii_strcasecmp (name, "critical") == 0)
+    return 0;
+  return -1;
+}
+
+static const char *
+rank_to_name (int rank)
+{
+  if (rank <= 0)
+    return "ERROR";
+  if (rank == 1)
+    return "WARNING";
+  if (rank == 2)
+    return "INFO";
+  return "DEBUG";
+}
+
 void
 ha_log_init (const char *service_name)
 {
   const char *env_level = g_getenv ("HA_SHELL_LOG_LEVEL");
   const char *journal_stream = g_getenv ("JOURNAL_STREAM");
   const char *force_prefix = g_getenv ("HA_LOG_SYSLOG_PREFIX");
+  int parsed_rank;
 
   g_mutex_lock (&g_log_lock);
   g_free (g_service_name);
@@ -168,15 +197,10 @@ ha_log_init (const char *service_name)
 
   g_min_rank = 2;
   g_debug_enabled = FALSE;
-  if (env_level != NULL) {
-    if (g_ascii_strcasecmp (env_level, "debug") == 0) {
-      g_min_rank = 3;
-      g_debug_enabled = TRUE;
-    } else if (g_ascii_strcasecmp (env_level, "warning") == 0) {
-      g_min_rank = 1;
-    } else if (g_ascii_strcasecmp (env_level, "error") == 0) {
-      g_min_rank = 0;
-    }
+  parsed_rank = rank_from_name (env_level);
+  if (parsed_rank >= 0) {
+    g_min_rank = parsed_rank;
+    g_debug_enabled = (parsed_rank >= 3);
   }
 
   if (!g_writer_installed) {
@@ -193,6 +217,37 @@ ha_log_set_min_level (GLogLevelFlags level)
   g_min_rank = level_to_rank (level);
   g_debug_enabled = (g_min_rank >= 3);
   g_mutex_unlock (&g_log_lock);
+}
+
+gboolean
+ha_log_set_level_from_name (const char *name)
+{
+  int rank;
+
+  if (name == NULL || *name == '\0')
+    return FALSE;
+  if (g_ascii_strcasecmp (name, "toggle") == 0) {
+    ha_log_toggle_debug ();
+    return TRUE;
+  }
+  rank = rank_from_name (name);
+  if (rank < 0)
+    return FALSE;
+  g_mutex_lock (&g_log_lock);
+  g_min_rank = rank;
+  g_debug_enabled = (rank >= 3);
+  g_mutex_unlock (&g_log_lock);
+  return TRUE;
+}
+
+const char *
+ha_log_get_level_name (void)
+{
+  const char *name;
+  g_mutex_lock (&g_log_lock);
+  name = rank_to_name (g_min_rank);
+  g_mutex_unlock (&g_log_lock);
+  return name;
 }
 
 void

@@ -6,6 +6,7 @@
 #include "ha-agent-client.h"
 #include "ha-dashboard-model.h"
 #include "ha-i18n.h"
+#include "ha-log.h"
 #include "ha-spring.h"
 #include "ha-type-scale.h"
 #include "settings-view.h"
@@ -3295,6 +3296,33 @@ ha_layer_overlay_get_drawer_tab (const HaLayerOverlay *overlay)
   return (overlay != NULL && overlay->drawer_tab_name != NULL) ? overlay->drawer_tab_name : "devices";
 }
 
+static const char *
+overlay_mode_name (HaOverlayMode mode)
+{
+  switch (mode) {
+  case HA_OVERLAY_MODE_NONE:
+    return "none";
+  case HA_OVERLAY_MODE_CONTROLS:
+    return "controls";
+  case HA_OVERLAY_MODE_VOICE:
+    return "voice";
+  case HA_OVERLAY_MODE_APPS:
+    return "apps";
+  case HA_OVERLAY_MODE_STANDBY:
+    return "standby";
+  case HA_OVERLAY_MODE_SETTINGS:
+    return "settings";
+  case HA_OVERLAY_MODE_DEVICE:
+    return "device";
+  case HA_OVERLAY_MODE_LAYOUT_PICKER:
+    return "layout-picker";
+  case HA_OVERLAY_MODE_DRAWER:
+    return "drawer";
+  default:
+    return "unknown";
+  }
+}
+
 void
 ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
 {
@@ -3417,6 +3445,14 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
     gtk_widget_set_visible (overlay->backdrop, TRUE);
   else
     gtk_window_present (overlay->window);
+
+  if (prev_mode != mode) {
+    ha_log_event (G_LOG_LEVEL_INFO, "ha-overlay", "overlay_mode_changed", NULL,
+                  "prev=%s next=%s auto_opened=%d",
+                  overlay_mode_name (prev_mode),
+                  overlay_mode_name (mode),
+                  overlay->voice_auto_opened);
+  }
 
   sync_voice_timer (overlay);
 }
@@ -3667,7 +3703,13 @@ ha_layer_overlay_get_active_device_id (const HaLayerOverlay *overlay)
 void
 ha_layer_overlay_hide (HaLayerOverlay *overlay)
 {
+  HaOverlayMode prev_mode;
+  gboolean was_auto_opened;
+
   g_return_if_fail (overlay != NULL);
+
+  prev_mode = overlay->mode;
+  was_auto_opened = overlay->voice_auto_opened;
 
   if (overlay->sheet_holder != NULL) {
     HaOverlaySheet *sheet = HA_OVERLAY_SHEET (overlay->sheet_holder);
@@ -3688,13 +3730,19 @@ ha_layer_overlay_hide (HaLayerOverlay *overlay)
   overlay->voice_saw_non_idle = FALSE;
   g_clear_handle_id (&overlay->voice_auto_hide_id, g_source_remove);
   g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
-  g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
   g_clear_pointer (&overlay->active_device_id, g_free);
   sync_voice_timer (overlay);
   if (overlay->windowed)
     gtk_widget_set_visible (overlay->backdrop, FALSE);
   else
     gtk_widget_set_visible (GTK_WIDGET (overlay->window), FALSE);
+
+  if (prev_mode != HA_OVERLAY_MODE_NONE) {
+    ha_log_event (G_LOG_LEVEL_INFO, "ha-overlay", "overlay_mode_changed", NULL,
+                  "prev=%s next=none auto_opened=%d",
+                  overlay_mode_name (prev_mode),
+                  was_auto_opened);
+  }
 }
 
 HaOverlayMode ha_layer_overlay_get_mode (const HaLayerOverlay *overlay) { return overlay != NULL ? overlay->mode : HA_OVERLAY_MODE_NONE; }
@@ -4006,8 +4054,11 @@ on_voice_auto_hide (gpointer user_data)
 {
   HaLayerOverlay *overlay = user_data;
   overlay->voice_auto_hide_id = 0;
-  if (overlay->mode == HA_OVERLAY_MODE_VOICE && overlay->voice_auto_opened)
+  if (overlay->mode == HA_OVERLAY_MODE_VOICE && overlay->voice_auto_opened) {
+    ha_log_event (G_LOG_LEVEL_INFO, "ha-overlay", "voice_auto_dismiss", NULL,
+                  "reason=auto_hide_timer");
     ha_layer_overlay_hide (overlay);
+  }
   return G_SOURCE_REMOVE;
 }
 
@@ -4055,6 +4106,8 @@ ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
     ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_VOICE);
     overlay->voice_auto_opened = TRUE;
   } else if (!active && overlay->mode == HA_OVERLAY_MODE_VOICE && overlay->voice_auto_opened) {
+    ha_log_event (G_LOG_LEVEL_INFO, "ha-overlay", "voice_auto_dismiss", NULL,
+                  "reason=inactive");
     ha_layer_overlay_hide (overlay);
   } else {
     if (overlay->mode == HA_OVERLAY_MODE_VOICE &&
@@ -4077,6 +4130,8 @@ on_voice_expiry_timeout (gpointer user_data)
 
   overlay->voice_expiry_id = 0;
   auto_dismiss = (overlay->mode == HA_OVERLAY_MODE_VOICE && overlay->voice_auto_opened);
+  ha_log_event (G_LOG_LEVEL_INFO, "ha-overlay", "voice_auto_dismiss", NULL,
+                "reason=expiry_timer auto_dismiss=%d", auto_dismiss);
   if (overlay->voice_user_query != NULL)
     gtk_widget_set_visible (GTK_WIDGET (overlay->voice_user_query), FALSE);
   if (overlay->voice_summary != NULL)
@@ -4106,6 +4161,10 @@ ha_layer_overlay_set_voice_turn_content (HaLayerOverlay *overlay,
     gint64 now_ms = g_get_real_time () / 1000;
     gint64 rem_ms = CLAMP (expires_ms - now_ms, 200, 125000);
     overlay->voice_expiry_id = g_timeout_add ((guint) (rem_ms + 150), on_voice_expiry_timeout, overlay);
+    ha_log_event (G_LOG_LEVEL_DEBUG, "ha-overlay", "voice_expiry_armed", NULL,
+                  "phase=%s rem_ms=%" G_GINT64_FORMAT,
+                  phase != NULL ? phase : "",
+                  rem_ms + 150);
   }
 
   if (active && has_resp) {
@@ -4139,6 +4198,19 @@ ha_layer_overlay_set_voice_turn_content (HaLayerOverlay *overlay,
     gtk_widget_remove_css_class (GTK_WIDGET (overlay->voice_summary), "hv-voice-response");
 
   ha_layer_overlay_set_voice_transcript_state (overlay, has_transcript && active, is_final);
+  if (active && phase != NULL && overlay->voice_phase_label != NULL) {
+    const char *semantic_lbl = NULL;
+    if (g_strcmp0 (phase, "searching") == 0)
+      semantic_lbl = zh ? "正在搜索" : "Searching";
+    else if (g_strcmp0 (phase, "executing") == 0)
+      semantic_lbl = zh ? "正在执行" : "Executing";
+    else if (g_strcmp0 (phase, "clarifying") == 0)
+      semantic_lbl = zh ? "需要补充信息" : "Clarifying";
+    else if (g_strcmp0 (phase, "confirming") == 0)
+      semantic_lbl = zh ? "需要确认" : "Confirming";
+    if (semantic_lbl != NULL && g_strcmp0 (gtk_label_get_text (overlay->voice_phase_label), semantic_lbl) != 0)
+      gtk_label_set_text (overlay->voice_phase_label, semantic_lbl);
+  }
 }
 
 void

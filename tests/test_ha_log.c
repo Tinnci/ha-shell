@@ -82,10 +82,33 @@ main (void)
   ha_log_init ("ha-shell");
   ha_log_set_min_level (G_LOG_LEVEL_INFO);
   g_assert_false (ha_log_is_debug_enabled ());
+  g_assert_cmpstr (ha_log_get_level_name (), ==, "INFO");
   ha_log_toggle_debug ();
   g_assert_true (ha_log_is_debug_enabled ());
+  g_assert_cmpstr (ha_log_get_level_name (), ==, "DEBUG");
   ha_log_toggle_debug ();
   g_assert_false (ha_log_is_debug_enabled ());
+  g_assert_cmpstr (ha_log_get_level_name (), ==, "INFO");
+
+  /* Named level parsing */
+  g_assert_true (ha_log_set_level_from_name ("debug"));
+  g_assert_true (ha_log_is_debug_enabled ());
+  g_assert_cmpstr (ha_log_get_level_name (), ==, "DEBUG");
+  g_assert_true (ha_log_set_level_from_name ("warn"));
+  g_assert_cmpstr (ha_log_get_level_name (), ==, "WARNING");
+  g_assert_true (ha_log_set_level_from_name ("WARNING"));
+  g_assert_cmpstr (ha_log_get_level_name (), ==, "WARNING");
+  g_assert_true (ha_log_set_level_from_name ("error"));
+  g_assert_cmpstr (ha_log_get_level_name (), ==, "ERROR");
+  g_assert_true (ha_log_set_level_from_name ("INFO"));
+  g_assert_cmpstr (ha_log_get_level_name (), ==, "INFO");
+  g_assert_true (ha_log_set_level_from_name ("toggle"));
+  g_assert_true (ha_log_is_debug_enabled ());
+  g_assert_false (ha_log_set_level_from_name ("verbose"));
+  g_assert_false (ha_log_set_level_from_name (""));
+  g_assert_false (ha_log_set_level_from_name (NULL));
+  g_assert_true (ha_log_is_debug_enabled ());
+  ha_log_set_level_from_name ("info");
 
   g_print ("ha-log tests ok\n");
   return 0;

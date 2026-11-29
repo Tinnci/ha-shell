@@ -103,6 +103,7 @@ int
 main (int argc, char **argv)
 {
   gboolean windowed = FALSE;
+  const char *cli_log_level = NULL;
   int forward_argc = 1;
 
   for (int i = 1; i < argc; i++) {
@@ -117,13 +118,31 @@ main (int argc, char **argv)
       windowed = TRUE;
       continue;
     }
+    if (strcmp (argv[i], "--debug") == 0) {
+      cli_log_level = "debug";
+      continue;
+    }
+    if (strncmp (argv[i], "--log-level=", 12) == 0) {
+      cli_log_level = argv[i] + 12;
+      continue;
+    }
+    if (strcmp (argv[i], "--log-level") == 0 && i + 1 < argc) {
+      cli_log_level = argv[++i];
+      continue;
+    }
     argv[forward_argc++] = argv[i];
   }
   argv[forward_argc] = NULL;
 
   ha_log_init ("ha-shell");
+  if (cli_log_level != NULL && !ha_log_set_level_from_name (cli_log_level)) {
+    g_printerr ("ha-shell: invalid --log-level '%s' (expected debug|info|warning|error)\n",
+                cli_log_level);
+    return 2;
+  }
   ha_log_event (G_LOG_LEVEL_INFO, "ha-shell", "startup", NULL,
-                "starting ha-shell %s (windowed=%d)", HA_SHELL_VERSION, windowed);
+                "starting ha-shell %s (windowed=%d log_level=%s)",
+                HA_SHELL_VERSION, windowed, ha_log_get_level_name ());
 
   HaShellApp *shell = ha_shell_app_new (windowed);
   int status = ha_shell_app_run (shell, forward_argc, argv);

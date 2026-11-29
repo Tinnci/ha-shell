@@ -4,6 +4,7 @@
 #include "ha-agent-client.h"
 #include "ha-i18n.h"
 #include "ha-lockscreen-clock.h"
+#include "ha-log.h"
 #include "ha-presence-motion.h"
 #include "ha-status-model.h"
 #include "ha-status-source.h"
@@ -54,6 +55,8 @@ struct _HaShellApp {
   gboolean bedside_dimmed;
   gboolean windowed;
   gboolean ha_live;
+  char *last_voice_phase;
+  gboolean last_voice_active;
   char *weather_summary;
   char *ha_summary;
   char *room_summary;
@@ -304,8 +307,9 @@ on_power_key_event (HaPowerKeyEvent event, gpointer user_data)
   if (event == HA_POWER_KEY_EVENT_DOUBLE) {
     if (shell->dbus_compat != NULL)
       ha_dbus_compat_lock (shell->dbus_compat);
-    ha_agent_client_post_path_async (G_OBJECT (shell->app),
-                                     "/display/off",
+    ha_agent_client_post_json_async (G_OBJECT (shell->app),
+                                     "/api/v1/display/power-key",
+                                     "{\"action\":\"double\"}",
                                      shell->cancellable,
                                      on_shell_agent_done,
                                      NULL);
@@ -313,19 +317,17 @@ on_power_key_event (HaPowerKeyEvent event, gpointer user_data)
     return;
   }
 
-  if (mode == HA_OVERLAY_MODE_STANDBY) {
-    ha_agent_client_post_path_async (G_OBJECT (shell->app),
-                                     "/display/wake",
-                                     shell->cancellable,
-                                     on_shell_agent_done,
-                                     NULL);
-    if (shell->dbus_compat != NULL)
-      ha_dbus_compat_set_screensaver_active (shell->dbus_compat, FALSE);
-  } else if (mode != HA_OVERLAY_MODE_NONE) {
+  if (mode != HA_OVERLAY_MODE_NONE && mode != HA_OVERLAY_MODE_STANDBY) {
     ha_layer_overlay_hide (shell->overlay);
-  } else if (shell->dbus_compat != NULL) {
-    ha_dbus_compat_set_screensaver_active (shell->dbus_compat, TRUE);
+    return;
   }
+
+  ha_agent_client_post_json_async (G_OBJECT (shell->app),
+                                   "/api/v1/display/power-key",
+                                   "{\"action\":\"single\"}",
+                                   shell->cancellable,
+                                   on_shell_agent_done,
+                                   NULL);
 }
 
 static gboolean
@@ -665,12 +667,34 @@ on_status_changed (gpointer user_data)
       (model->voice_event_transcript != NULL && *model->voice_event_transcript != '\0');
     gboolean has_response =
       (model->voice_event_response != NULL && *model->voice_event_response != '\0');
+    const char *voice_phase = model->voice_event_phase != NULL ? model->voice_event_phase : "idle";
+    gboolean phase_changed =
+      (g_strcmp0 (shell->last_voice_phase, voice_phase) != 0 ||
+       shell->last_voice_active != model->voice_event_active);
     const char *voice_headline =
       has_response
       ? model->voice_event_response
       : (has_transcript
          ? model->voice_event_transcript
          : (model->voice_event.summary != NULL ? model->voice_event.summary : model->voice.summary));
+
+    ha_log_event (phase_changed ? G_LOG_LEVEL_INFO : G_LOG_LEVEL_DEBUG,
+                  "ha-shell",
+                  phase_changed ? "voice_state_changed" : "voice_state_update",
+                  model->voice_event_corr_id,
+                  "phase=%s source=%s active=%d has_transcript=%d has_response=%d is_final=%d expires_ms=%" G_GINT64_FORMAT,
+                  voice_phase,
+                  model->voice_event_source != NULL ? model->voice_event_source : "",
+                  model->voice_event_active,
+                  has_transcript,
+                  has_response,
+                  model->voice_event_is_final,
+                  model->voice_event_expires_ms);
+    if (phase_changed) {
+      g_free (shell->last_voice_phase);
+      shell->last_voice_phase = g_strdup (voice_phase);
+      shell->last_voice_active = model->voice_event_active;
+    }
 
     ha_layer_overlay_update_status (shell->overlay, model);
     ha_layer_overlay_update_voice (shell->overlay,
@@ -686,6 +710,26 @@ on_status_changed (gpointer user_data)
                                              model->voice_event_is_final,
                                              model->voice_event_active,
                                              model->voice_event_expires_ms);
+  }
+}
+
+static void
+on_set_log_level_action (GSimpleAction *action,
+                         GVariant      *parameter,
+                         gpointer       user_data)
+{
+  const char *name;
+  (void) action;
+  (void) user_data;
+  if (parameter == NULL)
+    return;
+  name = g_variant_get_string (parameter, NULL);
+  if (ha_log_set_level_from_name (name)) {
+    ha_log_event (G_LOG_LEVEL_INFO, "ha-shell", "log_level_changed", NULL,
+                  "level=%s reason=gapplication_action", ha_log_get_level_name ());
+  } else {
+    ha_log_event (G_LOG_LEVEL_WARNING, "ha-shell", "log_level_invalid", NULL,
+                  "requested=%s", name != NULL ? name : "");
   }
 }
 
@@ -749,6 +793,11 @@ on_app_activate (GApplication *gapp, gpointer user_data)
     g_autoptr (GSimpleAction) ov_act = g_simple_action_new ("show-overlay", G_VARIANT_TYPE_STRING);
     g_signal_connect (ov_act, "activate", G_CALLBACK (on_show_overlay_action), shell);
     g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (ov_act));
+  }
+  {
+    g_autoptr (GSimpleAction) log_act = g_simple_action_new ("set-log-level", G_VARIANT_TYPE_STRING);
+    g_signal_connect (log_act, "activate", G_CALLBACK (on_set_log_level_action), shell);
+    g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (log_act));
   }
 
   shell->cancellable = g_cancellable_new ();
@@ -836,7 +885,8 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   ha_layer_overlay_sync_perf_hud (shell->overlay, ha_perf_monitor_get_hud_visible (shell->perf));
 
   shell->power_key = ha_power_key_new (450, on_power_key_event, shell);
-  ha_power_key_start_evdev (shell->power_key);
+  if (g_strcmp0 (g_getenv ("HA_SHELL_OWN_POWER_EVDEV"), "1") == 0)
+    ha_power_key_start_evdev (shell->power_key);
 
   shell->status_source = ha_status_source_new (on_status_changed, shell);
   on_status_changed (shell);
@@ -907,6 +957,7 @@ ha_shell_app_free (HaShellApp *shell)
   if (shell->windowed_host != NULL)
     gtk_window_destroy (shell->windowed_host);
   g_clear_object (&shell->app);
+  g_free (shell->last_voice_phase);
   g_free (shell->weather_summary);
   g_free (shell->ha_summary);
   g_free (shell->room_summary);

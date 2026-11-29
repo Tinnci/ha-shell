@@ -2,6 +2,7 @@
 
 #include <gio/gio.h>
 
+void ha_agent_client_resolve_endpoint (char **host_out, guint16 *port_out);
 char *ha_agent_client_build_post_request (const char *path);
 char *ha_agent_client_build_json_request (const char *path, const char *json);
 gboolean ha_agent_client_response_succeeded (const char *line);

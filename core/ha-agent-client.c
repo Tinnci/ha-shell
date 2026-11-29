@@ -37,6 +37,12 @@ resolve_agent_endpoint (char **host_out, guint16 *port_out)
   *port_out = port;
 }
 
+void
+ha_agent_client_resolve_endpoint (char **host_out, guint16 *port_out)
+{
+  resolve_agent_endpoint (host_out, port_out);
+}
+
 char *
 ha_agent_client_build_json_request (const char *path, const char *json)
 {

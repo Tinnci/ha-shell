@@ -1,7 +1,11 @@
 #include "ha-status-source.h"
 
+#include "ha-agent-client.h"
+#include "ha-log.h"
+
 #include <limits.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct {
   HaStatusSource *owner;
@@ -10,15 +14,51 @@ typedef struct {
   GFileMonitor *monitor;
 } HaWatchedFile;
 
+typedef struct {
+  GMutex lock;
+  gboolean alive;
+  HaStatusSource *source;
+} HaSseToken;
+
 struct _HaStatusSource {
   char *status_path;
   char *model_path;
-  HaWatchedFile status_watch;
   HaWatchedFile model_watch;
   guint pending_refresh_id;
   HaStatusSourceRefreshFunc refresh_func;
   gpointer user_data;
+
+  HaSseToken *sse_token;
+  GCancellable *sse_cancellable;
+  GThread *sse_thread;
+  GMutex sse_wait_lock;
+  GCond sse_wait_cond;
+  gboolean sse_stop;
 };
+
+static HaSseToken *
+sse_token_new (HaStatusSource *source)
+{
+  HaSseToken *tok = g_atomic_rc_box_new0 (HaSseToken);
+  g_mutex_init (&tok->lock);
+  tok->alive = TRUE;
+  tok->source = source;
+  return tok;
+}
+
+static void
+sse_token_clear (gpointer data)
+{
+  HaSseToken *tok = data;
+  g_mutex_clear (&tok->lock);
+}
+
+static void
+sse_token_unref (gpointer data)
+{
+  if (data != NULL)
+    g_atomic_rc_box_release_full (data, sse_token_clear);
+}
 
 static gboolean
 on_coalesced_refresh (gpointer user_data)
@@ -28,6 +68,34 @@ on_coalesced_refresh (gpointer user_data)
   if (source->refresh_func != NULL)
     source->refresh_func (source->user_data);
   return G_SOURCE_REMOVE;
+}
+
+static gboolean
+on_sse_refresh_idle (gpointer user_data)
+{
+  HaSseToken *tok = user_data;
+  HaStatusSource *source = NULL;
+
+  g_mutex_lock (&tok->lock);
+  if (tok->alive && tok->source != NULL)
+    source = tok->source;
+  if (source != NULL && source->refresh_func != NULL) {
+    if (source->pending_refresh_id == 0)
+      source->pending_refresh_id = g_timeout_add (16, on_coalesced_refresh, source);
+  }
+  g_mutex_unlock (&tok->lock);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+schedule_sse_refresh (HaSseToken *tok)
+{
+  HaSseToken *ref = g_atomic_rc_box_acquire (tok);
+  g_main_context_invoke_full (NULL,
+                              G_PRIORITY_DEFAULT,
+                              on_sse_refresh_idle,
+                              ref,
+                              sse_token_unref);
 }
 
 static gboolean
@@ -60,8 +128,11 @@ on_source_dir_changed (GFileMonitor      *monitor,
       !file_matches_basename (other_file, wf->basename))
     return;
 
-  if (source->pending_refresh_id == 0)
+  if (source->pending_refresh_id == 0) {
     source->pending_refresh_id = g_timeout_add (16, on_coalesced_refresh, source);
+    ha_log_event (G_LOG_LEVEL_DEBUG, "ha-status-source", "status_file_event", NULL,
+                  "dir=%s basename=%s event_type=%d", wf->dir_path, wf->basename, (int) event_type);
+  }
 }
 
 static void
@@ -105,6 +176,107 @@ monitor_file_path (HaWatchedFile  *wf,
   }
 
   g_signal_connect (wf->monitor, "changed", G_CALLBACK (on_source_dir_changed), wf);
+  ha_log_event (G_LOG_LEVEL_INFO, "ha-status-source", "status_watch_attached", NULL,
+                "label=%s path=%s dir=%s basename=%s", label, path, wf->dir_path, wf->basename);
+}
+
+static gboolean
+sse_wait_backoff (HaStatusSource *source, gint64 wait_us)
+{
+  gboolean stopping;
+  gint64 deadline = g_get_monotonic_time () + wait_us;
+
+  g_mutex_lock (&source->sse_wait_lock);
+  while (!source->sse_stop) {
+    if (!g_cond_wait_until (&source->sse_wait_cond, &source->sse_wait_lock, deadline))
+      break;
+  }
+  stopping = source->sse_stop;
+  g_mutex_unlock (&source->sse_wait_lock);
+  return !stopping;
+}
+
+static gpointer
+sse_thread_main (gpointer user_data)
+{
+  HaStatusSource *source = user_data;
+  gint64 backoff_s = 1;
+
+  while (!g_cancellable_is_cancelled (source->sse_cancellable)) {
+    g_autofree char *host = NULL;
+    guint16 port = 10710;
+    g_autoptr (GSocketClient) client = g_socket_client_new ();
+    g_autoptr (GSocketConnection) conn = NULL;
+    g_autoptr (GError) err = NULL;
+
+    ha_agent_client_resolve_endpoint (&host, &port);
+    g_socket_client_set_timeout (client, 35);
+    conn = g_socket_client_connect_to_host (client, host, port, source->sse_cancellable, &err);
+    if (conn != NULL) {
+      g_autofree char *req = g_strdup_printf (
+        "GET /api/v1/events/stream HTTP/1.1\r\n"
+        "Host: %s:%u\r\n"
+        "Accept: text/event-stream\r\n"
+        "X-Kukui-Client: ha-shell\r\n"
+        "Connection: close\r\n\r\n",
+        host, (guint) port);
+      GOutputStream *out = g_io_stream_get_output_stream (G_IO_STREAM (conn));
+      if (g_output_stream_write_all (out, req, strlen (req), NULL, source->sse_cancellable, NULL)) {
+        g_autoptr (GDataInputStream) in =
+          g_data_input_stream_new (g_io_stream_get_input_stream (G_IO_STREAM (conn)));
+        g_data_input_stream_set_newline_type (in, G_DATA_STREAM_NEWLINE_TYPE_ANY);
+        g_autofree char *status_line =
+          g_data_input_stream_read_line (in, NULL, source->sse_cancellable, NULL);
+        if (ha_agent_client_response_succeeded (status_line)) {
+          gboolean in_headers = TRUE;
+          gboolean is_status_event = FALSE;
+
+          ha_log_event (G_LOG_LEVEL_INFO, "ha-status-source", "sse_connected", NULL,
+                        "host=%s port=%u", host, (guint) port);
+          backoff_s = 1;
+
+          while (!g_cancellable_is_cancelled (source->sse_cancellable)) {
+            g_autofree char *line =
+              g_data_input_stream_read_line (in, NULL, source->sse_cancellable, NULL);
+            if (line == NULL)
+              break;
+            if (in_headers) {
+              if (*line == '\0')
+                in_headers = FALSE;
+              continue;
+            }
+            if (*line == '\0') {
+              if (is_status_event)
+                schedule_sse_refresh (source->sse_token);
+              is_status_event = FALSE;
+            } else if (g_str_has_prefix (line, "event:")) {
+              const char *ev_name = g_strstrip ((char *) line + 6);
+              is_status_event = (g_strcmp0 (ev_name, "status") == 0);
+            }
+          }
+        }
+      }
+    }
+
+    if (g_cancellable_is_cancelled (source->sse_cancellable))
+      break;
+    if (!sse_wait_backoff (source, backoff_s * G_USEC_PER_SEC))
+      break;
+    backoff_s = MIN (backoff_s * 2, 10);
+  }
+  return NULL;
+}
+
+static gboolean
+should_start_sse (HaStatusSource *source)
+{
+  const char *disable = g_getenv ("HA_SHELL_DISABLE_SSE");
+  if (g_strcmp0 (disable, "1") == 0)
+    return FALSE;
+  if (g_getenv ("KUKUI_STATUS_MODEL_FILE") != NULL && g_getenv ("KUKUI_AGENT_URL") == NULL)
+    return FALSE;
+  (void) source;
+  return TRUE;
 }
 
 char *
@@ -200,9 +372,15 @@ ha_status_source_new (HaStatusSourceRefreshFunc refresh_func,
   source->model_path = ha_status_source_default_model_path ();
   source->refresh_func = refresh_func;
   source->user_data = user_data;
-  monitor_file_path (&source->status_watch, source->status_path, "status", source);
-  if (g_strcmp0 (source->model_path, source->status_path) != 0)
-    monitor_file_path (&source->model_watch, source->model_path, "status model", source);
+  /* status.ini is retired; watch canonical status.json with SSE push as primary trigger. */
+  monitor_file_path (&source->model_watch, source->model_path, "status model", source);
+
+  g_mutex_init (&source->sse_wait_lock);
+  g_cond_init (&source->sse_wait_cond);
+  source->sse_cancellable = g_cancellable_new ();
+  source->sse_token = sse_token_new (source);
+  if (should_start_sse (source))
+    source->sse_thread = g_thread_new ("ha-status-sse", sse_thread_main, source);
 
   return source;
 }
@@ -227,8 +405,27 @@ ha_status_source_free (HaStatusSource *source)
   if (source == NULL)
     return;
 
+  if (source->sse_token != NULL) {
+    g_mutex_lock (&source->sse_token->lock);
+    source->sse_token->alive = FALSE;
+    source->sse_token->source = NULL;
+    g_mutex_unlock (&source->sse_token->lock);
+  }
+  g_mutex_lock (&source->sse_wait_lock);
+  source->sse_stop = TRUE;
+  g_cond_broadcast (&source->sse_wait_cond);
+  g_mutex_unlock (&source->sse_wait_lock);
+  if (source->sse_cancellable != NULL)
+    g_cancellable_cancel (source->sse_cancellable);
+  if (source->sse_thread != NULL)
+    g_thread_join (source->sse_thread);
+
+  g_clear_pointer (&source->sse_token, sse_token_unref);
+  g_clear_object (&source->sse_cancellable);
+  g_cond_clear (&source->sse_wait_cond);
+  g_mutex_clear (&source->sse_wait_lock);
+
   g_clear_handle_id (&source->pending_refresh_id, g_source_remove);
-  watched_file_clear (&source->status_watch);
   watched_file_clear (&source->model_watch);
   g_clear_pointer (&source->status_path, g_free);
   g_clear_pointer (&source->model_path, g_free);

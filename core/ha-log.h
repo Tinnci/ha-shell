@@ -4,10 +4,12 @@
 
 G_BEGIN_DECLS
 
-void     ha_log_init              (const char *service_name);
-void     ha_log_set_min_level     (GLogLevelFlags level);
-void     ha_log_toggle_debug      (void);
-gboolean ha_log_is_debug_enabled  (void);
+void        ha_log_init              (const char *service_name);
+void        ha_log_set_min_level     (GLogLevelFlags level);
+gboolean    ha_log_set_level_from_name (const char *name);
+const char *ha_log_get_level_name    (void);
+void        ha_log_toggle_debug      (void);
+gboolean    ha_log_is_debug_enabled  (void);
 
 void     ha_log_event             (GLogLevelFlags level,
                                    const char    *domain,

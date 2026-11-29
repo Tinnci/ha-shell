@@ -1,6 +1,13 @@
 #!/bin/sh
 set -eu
 
+HA_SHELL_ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ha-shell/env"
+if [ -r "$HA_SHELL_ENV_FILE" ]; then
+  set -a
+  . "$HA_SHELL_ENV_FILE"
+  set +a
+fi
+
 COMPOSITOR="${PHOC_BIN:-/usr/bin/phoc}"
 PHOC_INI="/etc/ha-shell/phoc.ini"
 HA_SHELL_BIN="${HA_SHELL_BIN:-/usr/bin/ha-shell}"

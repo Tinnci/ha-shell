@@ -170,7 +170,11 @@ ha_voice_motion_profile_for_state (const char *phase,
     return HA_VOICE_MOTION_ERROR;
   if (g_strcmp0 (phase, "stt") == 0)
     return HA_VOICE_MOTION_STT;
-  if (g_strcmp0 (phase, "thinking") == 0)
+  if (g_strcmp0 (phase, "thinking") == 0 ||
+      g_strcmp0 (phase, "searching") == 0 ||
+      g_strcmp0 (phase, "executing") == 0 ||
+      g_strcmp0 (phase, "clarifying") == 0 ||
+      g_strcmp0 (phase, "confirming") == 0)
     return HA_VOICE_MOTION_THINKING;
   if (g_strcmp0 (phase, "speaking") == 0)
     return HA_VOICE_MOTION_SPEAKING;

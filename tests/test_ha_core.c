@@ -154,6 +154,10 @@ test_voice_motion_cairo (void)
   };
 
   g_assert_cmpint (ha_voice_motion_profile_for_state ("listening", "ok", TRUE), ==, HA_VOICE_MOTION_LISTENING);
+  g_assert_cmpint (ha_voice_motion_profile_for_state ("searching", "ok", TRUE), ==, HA_VOICE_MOTION_THINKING);
+  g_assert_cmpint (ha_voice_motion_profile_for_state ("executing", "ok", TRUE), ==, HA_VOICE_MOTION_THINKING);
+  g_assert_cmpint (ha_voice_motion_profile_for_state ("clarifying", "ok", TRUE), ==, HA_VOICE_MOTION_THINKING);
+  g_assert_cmpint (ha_voice_motion_profile_for_state ("confirming", "ok", TRUE), ==, HA_VOICE_MOTION_THINKING);
   g_assert_true (ha_voice_motion_profile_animates (HA_VOICE_MOTION_SPEAKING));
   g_assert_false (ha_voice_motion_profile_animates (HA_VOICE_MOTION_IDLE));
 

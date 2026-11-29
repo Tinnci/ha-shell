@@ -7,6 +7,7 @@
 #include "ha-agent-client.h"
 #include "ha-dashboard-model.h"
 #include "ha-i18n.h"
+#include "ha-log.h"
 #include "ha-spring.h"
 #include "ha-status-source.h"
 #include "ha-type-scale.h"
@@ -275,6 +276,7 @@ struct _HaLayerDashboard {
   gint64 file_size;
   guint64 file_ino;
   gboolean file_seen;
+  gboolean state_seen;
   gboolean available;
   gboolean ha_live;
 
@@ -1411,8 +1413,14 @@ ensure_dashboard_monitor (HaLayerDashboard *dash)
 
   dir = g_file_new_for_path (dash->watch_dir);
   dash->monitor = g_file_monitor_directory (dir, G_FILE_MONITOR_WATCH_MOVES, NULL, NULL);
-  if (dash->monitor != NULL)
+  if (dash->monitor != NULL) {
     g_signal_connect (dash->monitor, "changed", G_CALLBACK (on_dashboard_dir_changed), dash);
+    ha_log_event (G_LOG_LEVEL_INFO, "ha-dashboard", "dashboard_watch_attached", NULL,
+                  "path=%s dir=%s basename=%s", dash->path, dash->watch_dir, dash->watch_basename);
+  } else {
+    ha_log_event (G_LOG_LEVEL_WARNING, "ha-dashboard", "dashboard_watch_failed", NULL,
+                  "path=%s dir=%s", dash->path, dash->watch_dir);
+  }
 }
 
 static void schedule_dashboard_sync_timer (HaLayerDashboard *dash);
@@ -3771,12 +3779,26 @@ ha_layer_dashboard_refresh (HaLayerDashboard *dash)
 
   if (!g_file_get_contents (dash->path, &contents, NULL, &error) ||
       (parsed = ha_dashboard_model_parse (contents, &error)) == NULL) {
-    if (dash->model != NULL && dash->reload_fail_streak < 3) {
-      dash->reload_fail_streak++;
+    gboolean prev_avail = dash->available;
+    gboolean prev_live = dash->ha_live;
+    gboolean had_state = dash->state_seen;
+
+    dash->reload_fail_streak++;
+    ha_log_event (G_LOG_LEVEL_WARNING, "ha-dashboard", "dashboard_refresh_failed", NULL,
+                  "path=%s streak=%d error=%s",
+                  dash->path,
+                  dash->reload_fail_streak,
+                  error != NULL ? error->message : "parse_failed");
+    if (dash->model != NULL && dash->reload_fail_streak < 3)
       return;
-    }
     dash->available = FALSE;
     dash->ha_live = FALSE;
+    dash->state_seen = TRUE;
+    if (!had_state || prev_avail || prev_live) {
+      ha_log_event (G_LOG_LEVEL_INFO, "ha-dashboard", "dashboard_state_changed", NULL,
+                    "available=%d ha_live=%d reason=refresh_failed",
+                    dash->available, dash->ha_live);
+    }
     if (dash->home_dot != NULL)
       gtk_widget_remove_css_class (dash->home_dot, "connected");
     if (dash->on_summary != NULL)
@@ -3784,6 +3806,10 @@ ha_layer_dashboard_refresh (HaLayerDashboard *dash)
     schedule_dashboard_sync_timer (dash);
     return;
   }
+
+  gboolean prev_avail = dash->available;
+  gboolean prev_live = dash->ha_live;
+  gboolean had_state = dash->state_seen;
 
   dash->reload_fail_streak = 0;
   g_clear_pointer (&dash->model, ha_dashboard_model_free);
@@ -3799,6 +3825,17 @@ ha_layer_dashboard_refresh (HaLayerDashboard *dash)
   sys = ha_dashboard_object (root, "system");
   gboolean ha_live = ha_dashboard_bool (root, "ha_available");
   dash->ha_live = ha_live;
+  dash->state_seen = TRUE;
+
+  if (!had_state || prev_avail != dash->available || prev_live != dash->ha_live) {
+    ha_log_event (G_LOG_LEVEL_INFO, "ha-dashboard", "dashboard_state_changed", NULL,
+                  "available=%d ha_live=%d gen=%" G_GUINT64_FORMAT,
+                  dash->available, dash->ha_live, dash->model_gen);
+  } else {
+    ha_log_event (G_LOG_LEVEL_DEBUG, "ha-dashboard", "dashboard_refreshed", NULL,
+                  "available=%d ha_live=%d size=%" G_GINT64_FORMAT " mtime=%" G_GINT64_FORMAT,
+                  dash->available, dash->ha_live, sz, mtime_sec);
+  }
 
   if (weather != NULL && ha_live) {
     const char *wcond = ha_dashboard_string (weather, "condition");
@@ -3863,6 +3900,14 @@ ha_layer_dashboard_update_diagnostics (HaLayerDashboard *dash, const HaStatusMod
         clean_voice = zh ? "识别中" : "Recognizing";
       else if (g_strcmp0 (model->voice_event_phase, "thinking") == 0)
         clean_voice = zh ? "思考中" : "Thinking";
+      else if (g_strcmp0 (model->voice_event_phase, "searching") == 0)
+        clean_voice = zh ? "搜索中" : "Searching";
+      else if (g_strcmp0 (model->voice_event_phase, "executing") == 0)
+        clean_voice = zh ? "执行中" : "Executing";
+      else if (g_strcmp0 (model->voice_event_phase, "clarifying") == 0)
+        clean_voice = zh ? "追问中" : "Clarifying";
+      else if (g_strcmp0 (model->voice_event_phase, "confirming") == 0)
+        clean_voice = zh ? "待确认" : "Confirming";
       else if (g_strcmp0 (model->voice_event_phase, "speaking") == 0)
         clean_voice = zh ? "播报中" : "Speaking";
       else if (g_strcmp0 (model->voice_event_phase, "paused") == 0)
