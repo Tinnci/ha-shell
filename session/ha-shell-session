@@ -11,10 +11,16 @@ if [ "${1:-}" = "--inner" ]; then
     systemctl --user import-environment WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_RUNTIME_DIR 2>/dev/null || true
     systemctl --user start pipewire.service pipewire-pulse.service wireplumber.service kukui-display-agent.service wyoming-satellite.service 2>/dev/null || true
   fi
+  SHELL_CMD="${HA_SHELL_BIN}"
+  BIG_CORES=""
   if [ -d /sys/devices/system/cpu/cpu4 ] && command -v taskset >/dev/null 2>&1; then
-    exec taskset -c 4-7 "${HA_SHELL_BIN}"
+    BIG_CORES="taskset -c 4-7"
   fi
-  exec "${HA_SHELL_BIN}"
+  if command -v systemd-cat >/dev/null 2>&1; then
+    export HA_LOG_SYSLOG_PREFIX=1
+    exec systemd-cat -t ha-shell --level-prefix=true ${BIG_CORES} "${SHELL_CMD}"
+  fi
+  exec ${BIG_CORES} "${SHELL_CMD}"
 fi
 
 if [ ! -f "${PHOC_INI}" ] && [ -f /usr/share/ha-shell/phoc.ini ]; then
@@ -36,9 +42,14 @@ fi
 [ -n "${WLR_BACKENDS:-}" ] || WLR_BACKENDS=drm,libinput
 export WLR_BACKENDS
 
+PHOC_VERBOSE=""
+if [ "${HA_SHELL_PHOC_VERBOSE:-0}" = "1" ]; then
+  PHOC_VERBOSE="-v"
+fi
+
 BIG_CORES=""
 if [ -d /sys/devices/system/cpu/cpu4 ] && command -v taskset >/dev/null 2>&1; then
   BIG_CORES="taskset -c 4-7"
 fi
 
-exec ${SYSTEMD_CAT} ${DBUS_RUN_SESSION} ${BIG_CORES} "${COMPOSITOR}" -v -C "${PHOC_INI}" -E "/usr/bin/ha-shell-session --inner"
+exec ${SYSTEMD_CAT} ${DBUS_RUN_SESSION} ${BIG_CORES} "${COMPOSITOR}" ${PHOC_VERBOSE} -C "${PHOC_INI}" -E "/usr/bin/ha-shell-session --inner"

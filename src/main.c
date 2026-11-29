@@ -2,6 +2,7 @@
 #include "ha-agent-client.h"
 #include "ha-dashboard-model.h"
 #include "ha-lockscreen-clock.h"
+#include "ha-log.h"
 #include "ha-voice-motion.h"
 #include "shell-app.h"
 #include "wallpaper.h"
@@ -119,6 +120,10 @@ main (int argc, char **argv)
     argv[forward_argc++] = argv[i];
   }
   argv[forward_argc] = NULL;
+
+  ha_log_init ("ha-shell");
+  ha_log_event (G_LOG_LEVEL_INFO, "ha-shell", "startup", NULL,
+                "starting ha-shell %s (windowed=%d)", HA_SHELL_VERSION, windowed);
 
   HaShellApp *shell = ha_shell_app_new (windowed);
   int status = ha_shell_app_run (shell, forward_argc, argv);

@@ -40,6 +40,7 @@ core_sources = [
   'core/ha-glass-optics.c',
   'core/ha-i18n.c',
   'core/ha-lockscreen-clock.c',
+  'core/ha-log.c',
   'core/ha-presence-motion.c',
   'core/ha-spring.c',
   'core/ha-status-model.c',
@@ -118,6 +119,13 @@ test_ha_core = executable(
   dependencies: [ha_core_dep],
 )
 test('ha-core', test_ha_core)
+
+test_ha_log = executable(
+  'test-ha-log',
+  'tests/test_ha_log.c',
+  dependencies: [ha_core_dep],
+)
+test('ha-log', test_ha_log)
 
 test_spring = executable(
   'test-spring',
