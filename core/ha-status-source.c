@@ -18,6 +18,7 @@ typedef enum {
   SSE_MSG_STATUS = 1,
   SSE_MSG_VOICE_DELTA = 2,
   SSE_MSG_DASHBOARD = 3,
+  SSE_MSG_UI_CARD = 4,
 } SseMsgKind;
 
 typedef struct {
@@ -44,6 +45,8 @@ struct _HaStatusSource {
   gpointer voice_delta_user_data;
   HaStatusSourceDashboardFunc dashboard_func;
   gpointer dashboard_user_data;
+  HaStatusSourceUiCardFunc ui_card_func;
+  gpointer ui_card_user_data;
 
   HaSseToken *sse_token;
   GCancellable *sse_cancellable;
@@ -117,12 +120,16 @@ on_sse_dispatch_idle (gpointer user_data)
   HaStatusSource *source = NULL;
   HaStatusSourceVoiceDeltaFunc delta_cb = NULL;
   gpointer delta_ud = NULL;
+  HaStatusSourceUiCardFunc ui_card_cb = NULL;
+  gpointer ui_card_ud = NULL;
 
   g_mutex_lock (&tok->lock);
   if (tok->alive && tok->source != NULL) {
     source = tok->source;
     delta_cb = source->voice_delta_func;
     delta_ud = source->voice_delta_user_data;
+    ui_card_cb = source->ui_card_func;
+    ui_card_ud = source->ui_card_user_data;
   }
   if (source != NULL) {
     if (msg->kind == SSE_MSG_DASHBOARD) {
@@ -132,6 +139,10 @@ on_sse_dispatch_idle (gpointer user_data)
       /* Deliver live partial/delta ASR frame immediately without reading status.json */
       g_mutex_unlock (&tok->lock);
       delta_cb (msg->data_json, delta_ud);
+      return G_SOURCE_REMOVE;
+    } else if (msg->kind == SSE_MSG_UI_CARD && ui_card_cb != NULL && msg->data_json != NULL) {
+      g_mutex_unlock (&tok->lock);
+      ui_card_cb (msg->data_json, ui_card_ud);
       return G_SOURCE_REMOVE;
     } else if (source->refresh_func != NULL && source->pending_refresh_id == 0) {
       source->pending_refresh_id = g_timeout_add (16, on_coalesced_refresh, source);
@@ -307,6 +318,8 @@ sse_thread_main (gpointer user_data)
                   schedule_sse_dispatch (source->sse_token, SSE_MSG_VOICE_DELTA, data_buf->str);
                 else if (g_strcmp0 (ev_name, "dashboard") == 0)
                   schedule_sse_dispatch (source->sse_token, SSE_MSG_DASHBOARD, data_buf->str);
+                else if (g_strcmp0 (ev_name, "ui_card") == 0)
+                  schedule_sse_dispatch (source->sse_token, SSE_MSG_UI_CARD, data_buf->str);
                 else if (g_strcmp0 (ev_name, "status") == 0)
                   schedule_sse_dispatch (source->sse_token, SSE_MSG_STATUS, data_buf->str);
               }
@@ -482,6 +495,20 @@ ha_status_source_set_dashboard_callback (HaStatusSource              *source,
     g_mutex_lock (&source->sse_token->lock);
   source->dashboard_func = dashboard_func;
   source->dashboard_user_data = user_data;
+  if (source->sse_token != NULL)
+    g_mutex_unlock (&source->sse_token->lock);
+}
+
+void
+ha_status_source_set_ui_card_callback (HaStatusSource            *source,
+                                       HaStatusSourceUiCardFunc   ui_card_func,
+                                       gpointer                   user_data)
+{
+  g_return_if_fail (source != NULL);
+  if (source->sse_token != NULL)
+    g_mutex_lock (&source->sse_token->lock);
+  source->ui_card_func = ui_card_func;
+  source->ui_card_user_data = user_data;
   if (source->sse_token != NULL)
     g_mutex_unlock (&source->sse_token->lock);
 }

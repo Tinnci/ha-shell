@@ -40,3 +40,9 @@ void ha_voice_motion_render (cairo_t              *cr,
                              int                   height,
                              HaVoiceMotionProfile  profile,
                              gint64                now_us);
+
+void ha_voice_motion_render_metro_dots (cairo_t              *cr,
+                                        int                   width,
+                                        int                   height,
+                                        HaVoiceMotionProfile  profile,
+                                        gint64                now_us);

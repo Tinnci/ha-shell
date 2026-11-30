@@ -522,7 +522,7 @@ on_open_voice (gpointer user_data)
   HaShellApp *shell = user_data;
   note_user_activity (shell);
   if (ha_layer_overlay_get_mode (shell->overlay) == HA_OVERLAY_MODE_VOICE)
-    ha_layer_overlay_hide (shell->overlay);
+    ha_layer_overlay_dismiss_voice_animated (shell->overlay);
   else
     ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_VOICE);
 }
@@ -758,6 +758,14 @@ on_sse_dashboard_changed (gpointer user_data)
 }
 
 static void
+on_ui_card_received (const char *card_json, gpointer user_data)
+{
+  HaShellApp *shell = user_data;
+  if (shell != NULL && shell->overlay != NULL && card_json != NULL)
+    ha_layer_overlay_show_ui_card (shell->overlay, card_json);
+}
+
+static void
 on_set_log_level_action (GSimpleAction *action,
                          GVariant      *parameter,
                          gpointer       user_data)
@@ -793,20 +801,47 @@ on_show_overlay_action (GSimpleAction *action,
     return;
   }
   note_user_activity (shell);
-  if (g_strcmp0 (name, "voice") == 0)
+  if (g_strcmp0 (name, "voice") == 0) {
     ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_VOICE);
-  else if (g_strcmp0 (name, "controls") == 0)
+  } else if (g_strcmp0 (name, "voice-close") == 0) {
+    ha_layer_overlay_dismiss_voice_animated (shell->overlay);
+  } else if (g_strcmp0 (name, "voice-listening") == 0) {
+    if (ha_layer_overlay_get_mode (shell->overlay) != HA_OVERLAY_MODE_VOICE)
+      ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_VOICE);
+    ha_layer_overlay_update_voice (shell->overlay,
+                                   HA_VOICE_MOTION_LISTENING,
+                                   "正在聆听，请说指令",
+                                   "麦克风已开启，正在采集声音",
+                                   TRUE);
+  } else if (g_strcmp0 (name, "voice-thinking") == 0) {
+    if (ha_layer_overlay_get_mode (shell->overlay) != HA_OVERLAY_MODE_VOICE)
+      ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_VOICE);
+    ha_layer_overlay_update_voice (shell->overlay,
+                                   HA_VOICE_MOTION_THINKING,
+                                   "正在处理您的请求…",
+                                   "Metro Live Tiles & 5-Dot 进度动画",
+                                   TRUE);
+  } else if (g_strcmp0 (name, "voice-speaking") == 0) {
+    if (ha_layer_overlay_get_mode (shell->overlay) != HA_OVERLAY_MODE_VOICE)
+      ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_VOICE);
+    ha_layer_overlay_update_voice (shell->overlay,
+                                   HA_VOICE_MOTION_SPEAKING,
+                                   "已为您打开客厅灯光并调整至舒适亮度",
+                                   "语音播报中",
+                                   TRUE);
+  } else if (g_strcmp0 (name, "controls") == 0) {
     ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_CONTROLS);
-  else if (g_strcmp0 (name, "layout-picker") == 0)
+  } else if (g_strcmp0 (name, "layout-picker") == 0) {
     ha_layer_overlay_show_mode (shell->overlay, HA_OVERLAY_MODE_LAYOUT_PICKER);
-  else if (g_strcmp0 (name, "drawer-media") == 0)
+  } else if (g_strcmp0 (name, "drawer-media") == 0) {
     ha_layer_overlay_show_drawer (shell->overlay, "media");
-  else if (g_strcmp0 (name, "drawer-apps") == 0)
+  } else if (g_strcmp0 (name, "drawer-apps") == 0) {
     ha_layer_overlay_show_drawer (shell->overlay, "apps");
-  else if (g_strcmp0 (name, "drawer-settings") == 0)
+  } else if (g_strcmp0 (name, "drawer-settings") == 0) {
     ha_layer_overlay_show_drawer (shell->overlay, "settings");
-  else if (g_strcmp0 (name, "drawer") == 0)
+  } else if (g_strcmp0 (name, "drawer") == 0) {
     ha_layer_overlay_show_drawer (shell->overlay, "devices");
+  }
 }
 
 static void
@@ -935,6 +970,7 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   shell->status_source = ha_status_source_new (on_status_changed, shell);
   ha_status_source_set_voice_delta_callback (shell->status_source, on_voice_delta_received, shell);
   ha_status_source_set_dashboard_callback (shell->status_source, on_sse_dashboard_changed, shell);
+  ha_status_source_set_ui_card_callback (shell->status_source, on_ui_card_received, shell);
   on_status_changed (shell);
 
   shell->last_presence_zone = HA_PRESENCE_ZONE_UNKNOWN;

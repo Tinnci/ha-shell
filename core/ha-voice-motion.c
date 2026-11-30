@@ -22,141 +22,123 @@ palette_for_profile (HaVoiceMotionProfile profile)
   switch (profile) {
   case HA_VOICE_MOTION_LISTENING:
     return (VoicePalette) {
-      .primary   = { 0.20, 0.88, 1.00 },
-      .secondary = { 0.24, 0.95, 0.74 },
-      .tertiary  = { 0.34, 0.62, 1.00 },
+      .primary   = { 0.000, 0.671, 0.663 }, /* Metro Teal #00ABA9 */
+      .secondary = { 0.106, 0.631, 0.886 }, /* Metro Cyan #1BA1E2 */
+      .tertiary  = { 0.000, 0.471, 0.843 }, /* Metro Cobalt #0078D7 */
     };
   case HA_VOICE_MOTION_STT:
     return (VoicePalette) {
-      .primary   = { 0.44, 0.52, 1.00 },
-      .secondary = { 0.66, 0.44, 1.00 },
-      .tertiary  = { 0.28, 0.82, 0.98 },
+      .primary   = { 0.000, 0.471, 0.843 }, /* Metro Cobalt #0078D7 */
+      .secondary = { 0.106, 0.631, 0.886 }, /* Metro Cyan #1BA1E2 */
+      .tertiary  = { 0.000, 0.671, 0.663 }, /* Metro Teal #00ABA9 */
     };
   case HA_VOICE_MOTION_THINKING:
     return (VoicePalette) {
-      .primary   = { 0.62, 0.42, 1.00 },
-      .secondary = { 0.98, 0.40, 0.72 },
-      .tertiary  = { 0.32, 0.68, 1.00 },
+      .primary   = { 0.549, 0.000, 0.584 }, /* Metro Purple #8C0095 */
+      .secondary = { 0.847, 0.000, 0.451 }, /* Metro Magenta #D80073 */
+      .tertiary  = { 0.106, 0.631, 0.886 }, /* Metro Cyan #1BA1E2 */
     };
   case HA_VOICE_MOTION_SPEAKING:
     return (VoicePalette) {
-      .primary   = { 0.32, 0.84, 1.00 },
-      .secondary = { 0.64, 0.44, 1.00 },
-      .tertiary  = { 1.00, 0.46, 0.72 },
+      .primary   = { 0.000, 0.639, 0.000 }, /* Metro Emerald #00A300 */
+      .secondary = { 0.000, 0.671, 0.663 }, /* Metro Teal #00ABA9 */
+      .tertiary  = { 0.106, 0.631, 0.886 }, /* Metro Cyan #1BA1E2 */
     };
   case HA_VOICE_MOTION_PAUSED:
     return (VoicePalette) {
-      .primary   = { 1.00, 0.72, 0.30 },
-      .secondary = { 1.00, 0.54, 0.36 },
-      .tertiary  = { 1.00, 0.86, 0.56 },
+      .primary   = { 0.941, 0.588, 0.035 }, /* Metro Amber #F09609 */
+      .secondary = { 0.824, 0.278, 0.149 }, /* Metro Orange #D24726 */
+      .tertiary  = { 0.120, 0.120, 0.145 },
     };
   case HA_VOICE_MOTION_RESUME:
     return (VoicePalette) {
-      .primary   = { 0.28, 0.88, 0.78 },
-      .secondary = { 0.38, 0.76, 1.00 },
-      .tertiary  = { 0.56, 0.96, 0.84 },
+      .primary   = { 0.000, 0.671, 0.663 }, /* Metro Teal #00ABA9 */
+      .secondary = { 0.106, 0.631, 0.886 }, /* Metro Cyan #1BA1E2 */
+      .tertiary  = { 0.000, 0.639, 0.000 },
     };
   case HA_VOICE_MOTION_ERROR:
     return (VoicePalette) {
-      .primary   = { 1.00, 0.36, 0.44 },
-      .secondary = { 1.00, 0.52, 0.36 },
-      .tertiary  = { 0.96, 0.32, 0.62 },
+      .primary   = { 0.898, 0.078, 0.000 }, /* Metro Crimson #E51400 */
+      .secondary = { 0.824, 0.278, 0.149 }, /* Metro Orange #D24726 */
+      .tertiary  = { 0.160, 0.060, 0.060 },
     };
   case HA_VOICE_MOTION_IDLE:
   default:
     return (VoicePalette) {
-      .primary   = { 0.36, 0.72, 1.00 },
-      .secondary = { 0.54, 0.46, 0.98 },
-      .tertiary  = { 0.30, 0.88, 0.92 },
+      .primary   = { 0.106, 0.631, 0.886 }, /* Metro Cyan #1BA1E2 */
+      .secondary = { 0.000, 0.471, 0.843 }, /* Metro Cobalt #0078D7 */
+      .tertiary  = { 0.075, 0.165, 0.255 }, /* Deep Metro Slate Blue */
     };
   }
 }
 
-static void
-paint_plasma_petal (cairo_t         *cr,
-                    double           px,
-                    double           py,
-                    double           pr,
-                    const MotionRGB *rgb,
-                    double           alpha)
+static double
+read_phase_audio_level (HaVoiceMotionProfile profile, gint64 now_us, double t)
 {
-  cairo_pattern_t *pat = cairo_pattern_create_radial (px, py, 0.0, px, py, pr);
-  cairo_pattern_add_color_stop_rgba (pat, 0.0, rgb->red, rgb->green, rgb->blue, alpha);
-  cairo_pattern_add_color_stop_rgba (pat, 0.55, rgb->red, rgb->green, rgb->blue, alpha * 0.42);
-  cairo_pattern_add_color_stop_rgba (pat, 1.0, rgb->red, rgb->green, rgb->blue, 0.0);
-  cairo_set_source (cr, pat);
-  cairo_arc (cr, px, py, pr, 0.0, 2.0 * HA_PI);
-  cairo_fill (cr);
-  cairo_pattern_destroy (pat);
-}
+  static char *capture_path = NULL;
+  static char *playback_path = NULL;
+  static gint64 last_ts_us[8] = { 0 };
+  static double smoothed[8] = { 0.0 };
+  const char *path = NULL;
+  int idx = CLAMP ((int) profile, 0, 7);
+  double target = -1.0;
 
-static void
-draw_wave_ribbon (cairo_t         *cr,
-                  double           cx,
-                  double           cy,
-                  double           r_orb,
-                  double           t,
-                  double           level,
-                  double           freq,
-                  double           speed,
-                  double           amp_scale,
-                  const MotionRGB *rgb,
-                  double           alpha,
-                  double           line_width)
-{
-  enum { STEPS = 24 };
-  double span = r_orb * 0.88;
-  double amp = r_orb * (0.10 + level * 0.36) * amp_scale;
-  double pts_x[STEPS + 1];
-  double pts_y[STEPS + 1];
-
-  for (int i = 0; i <= STEPS; i++) {
-    double u = (double) i / (double) STEPS;
-    double x = (cx - span) + u * (span * 2.0);
-    double env = sin (HA_PI * u);
-    double hann = env * env;
-    double y = cy + sin (u * freq * HA_PI + t * speed) * amp * hann;
-    pts_x[i] = x;
-    pts_y[i] = y;
+  if (profile == HA_VOICE_MOTION_LISTENING || profile == HA_VOICE_MOTION_RESUME) {
+    if (g_once_init_enter (&capture_path)) {
+      char *built = g_build_filename (g_get_user_runtime_dir (), "kukui-capture-level", NULL);
+      g_once_init_leave (&capture_path, built);
+    }
+    path = capture_path;
+  } else if (profile == HA_VOICE_MOTION_SPEAKING) {
+    if (g_once_init_enter (&playback_path)) {
+      char *built = g_build_filename (g_get_user_runtime_dir (), "kukui-playback-level", NULL);
+      g_once_init_leave (&playback_path, built);
+    }
+    path = playback_path;
   }
 
-  cairo_new_sub_path (cr);
-  cairo_move_to (cr, pts_x[0], pts_y[0]);
-  for (int i = 0; i < STEPS; i++) {
-    double mx = (pts_x[i] + pts_x[i + 1]) * 0.5;
-    double my = (pts_y[i] + pts_y[i + 1]) * 0.5;
-    cairo_curve_to (cr,
-                    (pts_x[i] + mx) * 0.5, (pts_y[i] + my) * 0.5,
-                    (mx + pts_x[i + 1]) * 0.5, (my + pts_y[i + 1]) * 0.5,
-                    pts_x[i + 1], pts_y[i + 1]);
+  if (path != NULL) {
+    double rms = ha_voice_motion_read_level (path, now_us);
+    if (rms > 0.0)
+      target = CLAMP ((20.0 * log10 (rms) + 56.0) / 46.0, 0.12, 1.0);
   }
 
-  cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
-  cairo_set_line_join (cr, CAIRO_LINE_JOIN_ROUND);
-  cairo_set_source_rgba (cr, rgb->red, rgb->green, rgb->blue, alpha * 0.34);
-  cairo_set_line_width (cr, line_width + 4.5);
-  cairo_stroke_preserve (cr);
+  if (target < 0.0) {
+    if (profile == HA_VOICE_MOTION_SPEAKING)
+      target = 0.34 + 0.16 * fabs (sin (t * 2.4));
+    else if (profile == HA_VOICE_MOTION_LISTENING || profile == HA_VOICE_MOTION_RESUME)
+      target = 0.26 + 0.10 * sin (t * 1.9) * sin (t * 1.1 + 0.6);
+    else
+      target = 0.22;
+  }
 
-  cairo_set_source_rgba (cr,
-                         MIN (1.0, rgb->red + 0.32),
-                         MIN (1.0, rgb->green + 0.32),
-                         MIN (1.0, rgb->blue + 0.32),
-                         alpha);
-  cairo_set_line_width (cr, line_width);
-  cairo_stroke (cr);
+  if (last_ts_us[idx] > 0 && now_us > last_ts_us[idx] && (now_us - last_ts_us[idx]) < 250000) {
+    double dt_s = (double) (now_us - last_ts_us[idx]) / 1000000.0;
+    double alpha = 1.0 - exp (-dt_s / 0.075);
+    smoothed[idx] += (target - smoothed[idx]) * alpha;
+  } else {
+    smoothed[idx] = target;
+  }
+  last_ts_us[idx] = now_us;
+  return smoothed[idx];
 }
 
-static void
-draw_starlight_core (cairo_t *cr, double cx, double cy, double r_core)
+static double
+metro_dot_x_fraction (double u)
 {
-  double pinch = r_core * 0.24;
-  cairo_new_sub_path (cr);
-  cairo_move_to (cr, cx, cy - r_core);
-  cairo_curve_to (cr, cx + pinch, cy - pinch, cx + pinch, cy - pinch, cx + r_core, cy);
-  cairo_curve_to (cr, cx + pinch, cy + pinch, cx + pinch, cy + pinch, cx, cy + r_core);
-  cairo_curve_to (cr, cx - pinch, cy + pinch, cx - pinch, cy + pinch, cx - r_core, cy);
-  cairo_curve_to (cr, cx - pinch, cy - pinch, cx - pinch, cy - pinch, cx, cy - r_core);
-  cairo_close_path (cr);
+  if (u < 0.26) {
+    double p = u / 0.26;
+    double inv = 1.0 - p;
+    return -0.04 + 0.39 * (1.0 - inv * inv * inv);
+  }
+  if (u < 0.74) {
+    double p = (u - 0.26) / 0.48;
+    return 0.35 + 0.30 * p;
+  }
+  {
+    double p = (u - 0.74) / 0.26;
+    return 0.65 + 0.39 * (p * p * p);
+  }
 }
 
 HaVoiceMotionProfile
@@ -299,220 +281,388 @@ ha_voice_motion_read_level (const char *path, gint64 now_us)
 }
 
 void
+ha_voice_motion_render_metro_dots (cairo_t              *cr,
+                                   int                   width,
+                                   int                   height,
+                                   HaVoiceMotionProfile  profile,
+                                   gint64                now_us)
+{
+  VoicePalette pal = palette_for_profile (profile);
+  double t = (double) MAX (0, now_us) / 1000000.0;
+
+  if (cr == NULL || width < 4 || height < 2)
+    return;
+
+  if (profile == HA_VOICE_MOTION_STT || profile == HA_VOICE_MOTION_THINKING) {
+    double dot_sz = CLAMP ((double) height, 4.0, 6.0);
+    double y = ((double) height - dot_sz) * 0.5;
+    double period = 3.8;
+    double base_u = fmod (t / period, 1.0);
+    const MotionRGB *dot_rgb = &pal.secondary;
+
+    /* Baseline Metro track ensures pixels stay non-zero across all phases */
+    cairo_set_source_rgba (cr, pal.primary.red, pal.primary.green, pal.primary.blue, 0.22);
+    cairo_rectangle (cr, 0.0, 0.0, (double) width, MIN (2.0, (double) height));
+    cairo_fill (cr);
+
+    for (int i = 0; i < 5; i++) {
+      double u = base_u - (double) i * 0.058;
+      if (u < 0.0)
+        u += 1.0;
+      double frac = metro_dot_x_fraction (u);
+      double x = frac * (double) width - dot_sz * 0.5;
+      double edge_alpha = 1.0;
+      if (u < 0.06)
+        edge_alpha = u / 0.06;
+      else if (u > 0.94)
+        edge_alpha = (1.0 - u) / 0.06;
+      cairo_set_source_rgba (cr, dot_rgb->red, dot_rgb->green, dot_rgb->blue,
+                             CLAMP (edge_alpha, 0.0, 1.0));
+      cairo_rectangle (cr, x, y, dot_sz, dot_sz);
+      cairo_fill (cr);
+    }
+    return;
+  }
+
+  if (profile == HA_VOICE_MOTION_LISTENING ||
+      profile == HA_VOICE_MOTION_RESUME ||
+      profile == HA_VOICE_MOTION_SPEAKING) {
+    double level = read_phase_audio_level (profile, now_us, t);
+    double bar_h = CLAMP ((double) height * 0.72, 2.0, 5.0);
+    double y = ((double) height - bar_h) * 0.5;
+    double span = CLAMP (0.18 + level * 0.82, 0.18, 1.0) * (double) width;
+    double cx = (double) width * 0.5;
+
+    cairo_set_source_rgba (cr, pal.primary.red, pal.primary.green, pal.primary.blue, 0.26);
+    cairo_rectangle (cr, 0.0, y, (double) width, bar_h);
+    cairo_fill (cr);
+
+    cairo_set_source_rgba (cr, pal.secondary.red, pal.secondary.green, pal.secondary.blue, 0.95);
+    cairo_rectangle (cr, cx - span * 0.5, y, span, bar_h);
+    cairo_fill (cr);
+    return;
+  }
+
+  if (profile == HA_VOICE_MOTION_PAUSED || profile == HA_VOICE_MOTION_ERROR) {
+    double bar_h = CLAMP ((double) height * 0.72, 2.0, 4.0);
+    cairo_set_source_rgba (cr, pal.primary.red, pal.primary.green, pal.primary.blue, 0.96);
+    cairo_rectangle (cr, 0.0, 0.0, (double) width, bar_h);
+    cairo_fill (cr);
+    return;
+  }
+
+  /* HA_VOICE_MOTION_IDLE */
+  cairo_set_source_rgba (cr, pal.primary.red, pal.primary.green, pal.primary.blue, 0.34);
+  cairo_rectangle (cr, 0.0, 0.0, (double) width, MIN (2.0, (double) height));
+  cairo_fill (cr);
+}
+
+static void
+draw_tile_corner_accent (cairo_t *cr, double x, double y, double size, double alpha)
+{
+  cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, alpha);
+  cairo_rectangle (cr, x, y, size, size);
+  cairo_fill (cr);
+}
+
+static void
+render_metro_idle (cairo_t *cr, double cx, double cy, double side, const VoicePalette *pal)
+{
+  double gap = floor (side * 0.042);
+  double cell = floor ((side - 2.0 * gap) / 3.0);
+  double grid = 3.0 * cell + 2.0 * gap;
+  double ox = floor (cx - grid * 0.5);
+  double oy = floor (cy - grid * 0.5);
+
+  for (int r = 0; r < 3; r++) {
+    for (int c = 0; c < 3; c++) {
+      double tx = ox + (double) c * (cell + gap);
+      double ty = oy + (double) r * (cell + gap);
+      if (r == 1 && c == 1) {
+        /* Hero center Metro Live Tile with sharp white geometric mic */
+        double mcx = tx + cell * 0.5;
+        double mcy = ty + cell * 0.44;
+        double cap_w = MAX (8.0, floor (cell * 0.20));
+        double cap_h = MAX (14.0, floor (cell * 0.34));
+        double cradle_w = cap_w + 10.0;
+        double base_y = mcy + cap_h * 0.5 + 10.0;
+
+        cairo_set_source_rgba (cr, pal->primary.red, pal->primary.green, pal->primary.blue, 1.0);
+        cairo_rectangle (cr, tx, ty, cell, cell);
+        cairo_fill (cr);
+
+        cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.98);
+        cairo_rectangle (cr, floor (mcx - cap_w * 0.5), floor (mcy - cap_h * 0.5), cap_w, cap_h);
+        cairo_fill (cr);
+
+        cairo_set_line_width (cr, 2.5);
+        cairo_set_line_cap (cr, CAIRO_LINE_CAP_SQUARE);
+        cairo_set_line_join (cr, CAIRO_LINE_JOIN_MITER);
+        cairo_move_to (cr, mcx - cradle_w * 0.5, mcy);
+        cairo_line_to (cr, mcx - cradle_w * 0.5, mcy + cap_h * 0.5 + 4.0);
+        cairo_line_to (cr, mcx + cradle_w * 0.5, mcy + cap_h * 0.5 + 4.0);
+        cairo_line_to (cr, mcx + cradle_w * 0.5, mcy);
+        cairo_move_to (cr, mcx, mcy + cap_h * 0.5 + 4.0);
+        cairo_line_to (cr, mcx, base_y);
+        cairo_move_to (cr, mcx - cradle_w * 0.36, base_y);
+        cairo_line_to (cr, mcx + cradle_w * 0.36, base_y);
+        cairo_stroke (cr);
+      } else {
+        double shade = 0.08 + 0.03 * (double) ((r * 3 + c) % 3);
+        cairo_set_source_rgba (cr,
+                               pal->secondary.red * 0.24 + shade * 0.4,
+                               pal->secondary.green * 0.34 + shade * 0.7,
+                               pal->secondary.blue * 0.42 + shade,
+                               0.96);
+        cairo_rectangle (cr, tx, ty, cell, cell);
+        cairo_fill (cr);
+        if ((r == 0 && c == 2) || (r == 2 && c == 0))
+          draw_tile_corner_accent (cr, tx + 6.0, ty + cell - 10.0, 4.0, 0.32);
+      }
+    }
+  }
+}
+
+static void
+render_metro_listening (cairo_t              *cr,
+                        double                cx,
+                        double                cy,
+                        double                side,
+                        double                t,
+                        double                level,
+                        const VoicePalette   *pal)
+{
+  enum { BARS = 9 };
+  double frame_span = side * 0.92;
+  double bar_area_w = side * 0.84;
+  double gap = 6.0;
+  double bar_w = floor ((bar_area_w - gap * (BARS - 1)) / BARS);
+  double total_w = BARS * bar_w + (BARS - 1) * gap;
+  double start_x = floor (cx - total_w * 0.5);
+  double baseline_y = floor (cy + side * 0.34);
+  double max_h = side * 0.64;
+
+  /* 2 expanding crisp square geometric Metro pulse frames */
+  for (int p = 0; p < 2; p++) {
+    double phase = fmod (t * 0.28 + (double) p * 0.5, 1.0);
+    double s = frame_span * (0.76 + phase * 0.28 + level * 0.06);
+    double alpha = (1.0 - phase) * (0.28 + level * 0.22);
+    cairo_set_source_rgba (cr, pal->primary.red, pal->primary.green, pal->primary.blue, alpha);
+    cairo_set_line_width (cr, 1.5);
+    cairo_rectangle (cr, cx - s * 0.5, cy - s * 0.5, s, s);
+    cairo_stroke (cr);
+  }
+
+  /* Crisp white/teal Metro equalizer baseline rule */
+  cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.72);
+  cairo_rectangle (cr, start_x, baseline_y + 4.0, total_w, 2.0);
+  cairo_fill (cr);
+
+  for (int i = 0; i < BARS; i++) {
+    double norm = fabs ((double) i - 4.0) / 4.0;
+    double center_weight = 1.0 - 0.52 * norm;
+    double wave = 0.45 + 0.55 * sin (t * 3.2 + (double) i * 0.78);
+    double h = MAX (10.0, floor ((0.18 + level * 0.82 * center_weight * (0.55 + 0.45 * wave)) * max_h));
+    double bx = start_x + (double) i * (bar_w + gap);
+    double by = baseline_y - h;
+    const MotionRGB *rgb = (i % 2 == 0) ? &pal->primary : &pal->secondary;
+
+    cairo_set_source_rgba (cr, rgb->red, rgb->green, rgb->blue, 0.96);
+    cairo_rectangle (cr, bx, by, bar_w, h);
+    cairo_fill (cr);
+
+    /* Crisp 3px Metro white peak cap */
+    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.92);
+    cairo_rectangle (cr, bx, by - 5.0, bar_w, 3.0);
+    cairo_fill (cr);
+  }
+}
+
+static void
+render_metro_flip_tiles (cairo_t              *cr,
+                         double                cx,
+                         double                cy,
+                         double                side,
+                         double                t,
+                         const VoicePalette   *pal)
+{
+  double gap = floor (side * 0.042);
+  double cell = floor ((side - 2.0 * gap) / 3.0);
+  double grid = 3.0 * cell + 2.0 * gap;
+  double ox = floor (cx - grid * 0.5);
+  double oy = floor (cy - grid * 0.5);
+  double period = 4.8;
+
+  for (int r = 0; r < 3; r++) {
+    for (int c = 0; c < 3; c++) {
+      double tx = ox + (double) c * (cell + gap);
+      double ty = oy + (double) r * (cell + gap);
+      double offset = (double) r * 0.13 + (double) c * 0.16;
+      double cyc = fmod (t / period + offset, 1.0);
+      double flip_u = (cyc < 0.36) ? (cyc / 0.36) : 0.0;
+      double smooth = flip_u * flip_u * (3.0 - 2.0 * flip_u);
+      double cos_a = cos (smooth * HA_PI);
+      double sx = MAX (0.06, fabs (cos_a));
+      double shade = 0.62 + 0.38 * fabs (cos_a);
+      const MotionRGB *rgb = (cos_a >= 0.0) ? &pal->primary : &pal->secondary;
+      double tcx = tx + cell * 0.5;
+      double w_scaled = cell * sx;
+
+      cairo_set_source_rgba (cr,
+                             rgb->red * shade,
+                             rgb->green * shade,
+                             rgb->blue * shade,
+                             0.98);
+      cairo_rectangle (cr, tcx - w_scaled * 0.5, ty, w_scaled, cell);
+      cairo_fill (cr);
+
+      if (sx > 0.35) {
+        if (cos_a >= 0.0 && ((r + c) % 2 == 0)) {
+          cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.85 * sx);
+          cairo_rectangle (cr, tcx - w_scaled * 0.28, ty + cell - 10.0, w_scaled * 0.56, 4.0);
+          cairo_fill (cr);
+        } else if (cos_a < 0.0) {
+          draw_tile_corner_accent (cr, tcx - w_scaled * 0.36, ty + 6.0, 5.0 * sx, 0.90);
+        }
+      }
+    }
+  }
+}
+
+static void
+render_metro_speaking (cairo_t              *cr,
+                       double                cx,
+                       double                cy,
+                       double                side,
+                       double                t,
+                       double                level,
+                       const VoicePalette   *pal)
+{
+  enum { BARS = 11 };
+  double area_w = side * 0.92;
+  double gap = 5.0;
+  double bar_w = floor ((area_w - gap * (BARS - 1)) / BARS);
+  double total_w = BARS * bar_w + (BARS - 1) * gap;
+  double start_x = floor (cx - total_w * 0.5);
+  double max_half = side * 0.44;
+
+  /* Sharp central Metro horizontal horizon bar */
+  cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.78);
+  cairo_rectangle (cr, start_x - 4.0, cy - 1.0, total_w + 8.0, 2.0);
+  cairo_fill (cr);
+
+  for (int i = 0; i < BARS; i++) {
+    double dist = fabs ((double) i - 5.0) / 5.0;
+    double env = 1.0 - 0.55 * dist;
+    double mod = 0.50 + 0.50 * sin (t * 4.0 + (double) i * 0.68);
+    double half_h = MAX (6.0, floor ((0.18 + level * 0.82 * env * mod) * max_half));
+    double bx = start_x + (double) i * (bar_w + gap);
+    const MotionRGB *rgb = (dist < 0.3) ? &pal->tertiary : ((dist < 0.65) ? &pal->secondary : &pal->primary);
+
+    cairo_set_source_rgba (cr, rgb->red, rgb->green, rgb->blue, 0.98);
+    cairo_rectangle (cr, bx, cy - half_h, bar_w, half_h * 2.0);
+    cairo_fill (cr);
+
+    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.92);
+    cairo_rectangle (cr, bx, cy - half_h - 4.0, bar_w, 2.5);
+    cairo_rectangle (cr, bx, cy + half_h + 1.5, bar_w, 2.5);
+    cairo_fill (cr);
+  }
+}
+
+static void
+render_metro_status_tile (cairo_t              *cr,
+                          double                cx,
+                          double                cy,
+                          double                side,
+                          HaVoiceMotionProfile  profile,
+                          double                t,
+                          const VoicePalette   *pal)
+{
+  double tile_s = floor (side * 0.58);
+  double wing_w = floor (side * 0.14);
+  double gap = 8.0;
+  double jitter_x = 0.0;
+
+  if (profile == HA_VOICE_MOTION_ERROR) {
+    double cyc = fmod (t, 2.4);
+    if (cyc < 0.55)
+      jitter_x = sin (cyc * 20.0) * 5.0 * (1.0 - cyc / 0.55);
+  }
+
+  double tx = floor (cx - tile_s * 0.5 + jitter_x);
+  double ty = floor (cy - tile_s * 0.5);
+
+  /* Side accent flank tiles */
+  cairo_set_source_rgba (cr, pal->tertiary.red, pal->tertiary.green, pal->tertiary.blue, 0.92);
+  cairo_rectangle (cr, tx - gap - wing_w, ty + tile_s * 0.18, wing_w, tile_s * 0.64);
+  cairo_rectangle (cr, tx + tile_s + gap, ty + tile_s * 0.18, wing_w, tile_s * 0.64);
+  cairo_fill (cr);
+
+  /* Hero flat 0px status tile */
+  cairo_set_source_rgba (cr, pal->primary.red, pal->primary.green, pal->primary.blue, 1.0);
+  cairo_rectangle (cr, tx, ty, tile_s, tile_s);
+  cairo_fill (cr);
+
+  cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.98);
+  if (profile == HA_VOICE_MOTION_PAUSED) {
+    double bar_w = MAX (8.0, floor (tile_s * 0.14));
+    double bar_h = floor (tile_s * 0.44);
+    double sep = MAX (8.0, floor (tile_s * 0.14));
+    double by = ty + (tile_s - bar_h) * 0.5;
+    cairo_rectangle (cr, tx + tile_s * 0.5 - sep * 0.5 - bar_w, by, bar_w, bar_h);
+    cairo_rectangle (cr, tx + tile_s * 0.5 + sep * 0.5, by, bar_w, bar_h);
+    cairo_fill (cr);
+  } else {
+    /* HA_VOICE_MOTION_ERROR */
+    double mark_w = MAX (8.0, floor (tile_s * 0.14));
+    double bar_h = floor (tile_s * 0.34);
+    double mx = floor (tx + tile_s * 0.5 - mark_w * 0.5);
+    double my = floor (ty + tile_s * 0.24);
+    cairo_rectangle (cr, mx, my, mark_w, bar_h);
+    cairo_rectangle (cr, mx, my + bar_h + MAX (6.0, floor (tile_s * 0.08)), mark_w, mark_w);
+    cairo_fill (cr);
+  }
+}
+
+void
 ha_voice_motion_render (cairo_t              *cr,
                         int                   width,
                         int                   height,
                         HaVoiceMotionProfile  profile,
                         gint64                now_us)
 {
-  double cx = width * 0.5;
-  double cy = height * 0.5;
+  double cx = (double) width * 0.5;
+  double cy = (double) height * 0.5;
+  double side = MIN ((double) width, (double) height) * 0.84;
   double t = (double) MAX (0, now_us) / 1000000.0;
   VoicePalette pal = palette_for_profile (profile);
-  gboolean measured_phase = profile == HA_VOICE_MOTION_LISTENING ||
-                            profile == HA_VOICE_MOTION_SPEAKING;
-  gboolean anim = ha_voice_motion_profile_animates (profile);
-  double breath = anim ? 0.5 + 0.5 * sin (t * 2.4) : 0.35;
-  double level = 0.0;
-  double base_r, r_orb;
+  double level;
 
   if (cr == NULL || width < 4 || height < 4)
     return;
 
-  if (measured_phase) {
-    static char *capture_path = NULL;
-    static char *playback_path = NULL;
-    const char *path;
+  level = read_phase_audio_level (profile, now_us, t);
 
-    if (profile == HA_VOICE_MOTION_LISTENING) {
-      if (g_once_init_enter (&capture_path)) {
-        char *built = g_build_filename (g_get_user_runtime_dir (), "kukui-capture-level", NULL);
-        g_once_init_leave (&capture_path, built);
-      }
-      path = capture_path;
-    } else {
-      if (g_once_init_enter (&playback_path)) {
-        char *built = g_build_filename (g_get_user_runtime_dir (), "kukui-playback-level", NULL);
-        g_once_init_leave (&playback_path, built);
-      }
-      path = playback_path;
-    }
-    double rms = ha_voice_motion_read_level (path, now_us);
-    if (rms > 0.0)
-      level = CLAMP ((20.0 * log10 (rms) + 56.0) / 46.0, 0.08, 1.0);
-    else
-      level = 0.24 + 0.14 * sin (t * 3.4) * sin (t * 1.7 + 0.8);
-  } else if (profile == HA_VOICE_MOTION_RESUME) {
-    level = 0.28 + 0.12 * sin (t * 3.0);
-  } else if (profile == HA_VOICE_MOTION_THINKING || profile == HA_VOICE_MOTION_STT) {
-    level = 0.32 + 0.16 * breath;
-  }
-
-  base_r = MIN (width, height) * 0.30;
-  r_orb = base_r * (1.0 + breath * 0.035 + level * 0.065);
-
-  /* 1. Ambient backlight bloom (clamped strictly inside canvas so halo fades to 0 before bounds) */
-  {
-    double halo_r = MIN (r_orb * 1.95, MIN (width, height) * 0.485);
-    cairo_pattern_t *halo = cairo_pattern_create_radial (cx, cy, r_orb * 0.25, cx, cy, halo_r);
-    cairo_pattern_add_color_stop_rgba (halo, 0.0,
-                                       pal.primary.red, pal.primary.green, pal.primary.blue,
-                                       0.34 + level * 0.16);
-    cairo_pattern_add_color_stop_rgba (halo, 0.45,
-                                       pal.secondary.red, pal.secondary.green, pal.secondary.blue,
-                                       0.16 + level * 0.08);
-    cairo_pattern_add_color_stop_rgba (halo, 1.0,
-                                       pal.secondary.red, pal.secondary.green, pal.secondary.blue,
-                                       0.0);
-    cairo_set_source (cr, halo);
-    cairo_arc (cr, cx, cy, halo_r, 0.0, 2.0 * HA_PI);
-    cairo_fill (cr);
-    cairo_pattern_destroy (halo);
-  }
-
-  /* 2. Outer concentric meniscus echo ring */
-  {
-    double echo_r = r_orb * (1.16 + breath * 0.04 + level * 0.12);
-    cairo_arc (cr, cx, cy, echo_r, 0.0, 2.0 * HA_PI);
-    cairo_set_source_rgba (cr, pal.primary.red, pal.primary.green, pal.primary.blue,
-                           0.14 + level * 0.18);
-    cairo_set_line_width (cr, 1.25);
-    cairo_stroke (cr);
-  }
-
-  /* 3. Liquid Glass Orb Interior (clipped to sphere) */
-  cairo_save (cr);
-  cairo_arc (cr, cx, cy, r_orb, 0.0, 2.0 * HA_PI);
-  cairo_clip (cr);
-
-  {
-    cairo_pattern_t *base = cairo_pattern_create_radial (
-      cx - r_orb * 0.24, cy - r_orb * 0.28, r_orb * 0.08,
-      cx, cy, r_orb);
-    cairo_pattern_add_color_stop_rgba (base, 0.0, 0.11, 0.14, 0.24, 0.78);
-    cairo_pattern_add_color_stop_rgba (base, 0.68, 0.06, 0.08, 0.16, 0.88);
-    cairo_pattern_add_color_stop_rgba (base, 1.0,
-                                       pal.primary.red * 0.45 + 0.05,
-                                       pal.primary.green * 0.45 + 0.06,
-                                       pal.primary.blue * 0.55 + 0.12,
-                                       0.92);
-    cairo_set_source (cr, base);
-    cairo_paint (cr);
-    cairo_pattern_destroy (base);
-  }
-
-  cairo_save (cr);
-  cairo_set_operator (cr, CAIRO_OPERATOR_ADD);
-  {
-    double orbit = r_orb * (0.28 + level * 0.10);
-    double spin = anim ? t * 1.45 : 0.42;
-    paint_plasma_petal (cr,
-                        cx + cos (spin) * orbit,
-                        cy + sin (spin * 0.9) * orbit,
-                        r_orb * 0.74, &pal.primary, 0.46 + level * 0.14);
-    paint_plasma_petal (cr,
-                        cx + cos (spin + 2.15) * orbit * 1.05,
-                        cy + sin (spin * 1.1 + 2.15) * orbit,
-                        r_orb * 0.72, &pal.secondary, 0.42 + level * 0.12);
-    paint_plasma_petal (cr,
-                        cx + cos (-spin * 0.8 + 4.2) * orbit * 0.92,
-                        cy + sin (-spin * 0.8 + 4.2) * orbit,
-                        r_orb * 0.66, &pal.tertiary, 0.34 + level * 0.10);
-  }
-  cairo_restore (cr);
-
-  /* Inner phase-specific geometry */
-  if (profile == HA_VOICE_MOTION_LISTENING ||
-      profile == HA_VOICE_MOTION_SPEAKING ||
-      profile == HA_VOICE_MOTION_RESUME) {
-    draw_wave_ribbon (cr, cx, cy, r_orb, t, level, 3.0, 5.4, 1.00, &pal.primary, 0.92, 2.6);
-    draw_wave_ribbon (cr, cx, cy, r_orb, t + 0.7, level, 4.2, -4.1, 0.76, &pal.secondary, 0.74, 2.0);
-    draw_wave_ribbon (cr, cx, cy, r_orb, t + 1.4, level, 2.2, 3.1, 0.54, &pal.tertiary, 0.56, 1.5);
-  } else if (profile == HA_VOICE_MOTION_THINKING || profile == HA_VOICE_MOTION_STT) {
-    for (int arm = 0; arm < 2; arm++) {
-      double angle = t * (arm == 0 ? 2.1 : -1.55) + arm * HA_PI * 0.5;
-      double seg_r = r_orb * (arm == 0 ? 0.62 : 0.48);
-      const MotionRGB *rgb = arm == 0 ? &pal.primary : &pal.secondary;
-
-      cairo_save (cr);
-      cairo_translate (cr, cx, cy);
-      cairo_rotate (cr, angle);
-      cairo_scale (cr, 1.0, arm == 0 ? 0.62 : 0.74);
-      cairo_new_sub_path (cr);
-      cairo_arc (cr, 0.0, 0.0, seg_r, 0.0, HA_PI * 1.35);
-      cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
-      cairo_set_source_rgba (cr, rgb->red, rgb->green, rgb->blue, 0.32);
-      cairo_set_line_width (cr, 6.5);
-      cairo_stroke_preserve (cr);
-      cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.88);
-      cairo_set_line_width (cr, 2.2);
-      cairo_stroke (cr);
-      cairo_restore (cr);
-    }
-    paint_plasma_petal (cr, cx, cy, r_orb * 0.34, &pal.secondary, 0.62 + breath * 0.22);
-    cairo_arc (cr, cx, cy, r_orb * (0.10 + breath * 0.03), 0.0, 2.0 * HA_PI);
-    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.92);
-    cairo_fill (cr);
-  } else if (profile == HA_VOICE_MOTION_IDLE) {
-    cairo_arc (cr, cx, cy, r_orb * 0.56, 0.0, 2.0 * HA_PI);
-    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.16);
-    cairo_set_line_width (cr, 1.2);
-    cairo_stroke (cr);
-
-    paint_plasma_petal (cr, cx, cy, r_orb * 0.44, &pal.primary, 0.38);
-    draw_starlight_core (cr, cx, cy, r_orb * 0.25);
-    cairo_set_source_rgba (cr, 1.0, 1.0, 1.0, 0.90);
-    cairo_fill (cr);
-  } else if (profile == HA_VOICE_MOTION_PAUSED) {
-    paint_plasma_petal (cr, cx, cy, r_orb * 0.42, &pal.primary, 0.34);
-    cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
-    cairo_set_line_width (cr, 5.0);
-    cairo_set_source_rgba (cr, 1.0, 0.96, 0.88, 0.92);
-    cairo_move_to (cr, cx - r_orb * 0.13, cy - r_orb * 0.18);
-    cairo_line_to (cr, cx - r_orb * 0.13, cy + r_orb * 0.18);
-    cairo_move_to (cr, cx + r_orb * 0.13, cy - r_orb * 0.18);
-    cairo_line_to (cr, cx + r_orb * 0.13, cy + r_orb * 0.18);
-    cairo_stroke (cr);
-  } else {
-    /* HA_VOICE_MOTION_ERROR */
-    paint_plasma_petal (cr, cx, cy, r_orb * 0.44, &pal.primary, 0.40);
-    cairo_set_line_cap (cr, CAIRO_LINE_CAP_ROUND);
-    cairo_set_line_width (cr, 5.0);
-    cairo_set_source_rgba (cr, 1.0, 0.94, 0.95, 0.94);
-    cairo_move_to (cr, cx, cy - r_orb * 0.22);
-    cairo_line_to (cr, cx, cy + r_orb * 0.08);
-    cairo_stroke (cr);
-    cairo_arc (cr, cx, cy + r_orb * 0.22, 2.8, 0.0, 2.0 * HA_PI);
-    cairo_fill (cr);
-  }
-
-  /* 4. Top-left specular glass meniscus crescent */
-  {
-    cairo_pattern_t *spec = cairo_pattern_create_linear (
-      cx - r_orb * 0.65, cy - r_orb * 0.95,
-      cx + r_orb * 0.20, cy + r_orb * 0.10);
-    cairo_pattern_add_color_stop_rgba (spec, 0.0, 1.0, 1.0, 1.0, 0.40);
-    cairo_pattern_add_color_stop_rgba (spec, 0.35, 1.0, 1.0, 1.0, 0.10);
-    cairo_pattern_add_color_stop_rgba (spec, 1.0, 1.0, 1.0, 1.0, 0.0);
-    cairo_set_source (cr, spec);
-    cairo_arc (cr, cx - r_orb * 0.08, cy - r_orb * 0.16, r_orb * 0.86, 0.0, 2.0 * HA_PI);
-    cairo_fill (cr);
-    cairo_pattern_destroy (spec);
-  }
-
-  cairo_restore (cr);
-
-  /* 5. Crisp Fresnel glass shell rim */
-  {
-    cairo_pattern_t *rim = cairo_pattern_create_linear (
-      cx - r_orb, cy - r_orb, cx + r_orb, cy + r_orb);
-    cairo_pattern_add_color_stop_rgba (rim, 0.0, 1.0, 1.0, 1.0, 0.56);
-    cairo_pattern_add_color_stop_rgba (rim, 0.45, pal.primary.red, pal.primary.green, pal.primary.blue, 0.26);
-    cairo_pattern_add_color_stop_rgba (rim, 1.0, 1.0, 1.0, 1.0, 0.30);
-    cairo_arc (cr, cx, cy, r_orb - 0.75, 0.0, 2.0 * HA_PI);
-    cairo_set_source (cr, rim);
-    cairo_set_line_width (cr, 1.5);
-    cairo_stroke (cr);
-    cairo_pattern_destroy (rim);
+  switch (profile) {
+  case HA_VOICE_MOTION_LISTENING:
+  case HA_VOICE_MOTION_RESUME:
+    render_metro_listening (cr, cx, cy, side, t, level, &pal);
+    break;
+  case HA_VOICE_MOTION_STT:
+  case HA_VOICE_MOTION_THINKING:
+    render_metro_flip_tiles (cr, cx, cy, side, t, &pal);
+    break;
+  case HA_VOICE_MOTION_SPEAKING:
+    render_metro_speaking (cr, cx, cy, side, t, level, &pal);
+    break;
+  case HA_VOICE_MOTION_PAUSED:
+  case HA_VOICE_MOTION_ERROR:
+    render_metro_status_tile (cr, cx, cy, side, profile, t, &pal);
+    break;
+  case HA_VOICE_MOTION_IDLE:
+  default:
+    render_metro_idle (cr, cx, cy, side, &pal);
+    break;
   }
 }

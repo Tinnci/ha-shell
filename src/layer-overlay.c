@@ -186,6 +186,384 @@ ha_overlay_sheet_init (HaOverlaySheet *self)
   (void) self;
 }
 
+/* GPU-Transformed Metro Turnstile & Horizontal Phase Slide Stage */
+enum {
+  METRO_ANIM_NONE = 0,
+  METRO_ANIM_ENTER_TURNSTILE = 1,
+  METRO_ANIM_EXIT_TURNSTILE = 2,
+  METRO_ANIM_CONTENT_SLIDE = 3,
+};
+
+#define HA_TYPE_METRO_VOICE_STAGE (ha_metro_voice_stage_get_type ())
+G_DECLARE_FINAL_TYPE (HaMetroVoiceStage, ha_metro_voice_stage, HA, METRO_VOICE_STAGE, GtkWidget)
+
+struct _HaMetroVoiceStage {
+  GtkWidget parent_instance;
+  GtkWidget *child;
+  HaLayerOverlay *owner;
+  guint tick_id;
+  gint64 anim_start_us;
+  gint64 last_tick_us;
+  double last_paint_ms;
+  int anim_kind;
+  double progress;
+  gboolean dismissing;
+  gboolean motion_reported;
+  HaVeilPerfRing perf;
+  GdkTexture *content_cache;
+  graphene_rect_t content_bounds;
+  int cache_w;
+  int cache_h;
+};
+
+G_DEFINE_TYPE (HaMetroVoiceStage, ha_metro_voice_stage, GTK_TYPE_WIDGET)
+
+static const char *veil_detect_renderer_name (GtkWidget *widget);
+static void metro_voice_stage_report_motion (HaMetroVoiceStage *self, gboolean active);
+
+static const char *
+metro_anim_kind_name (int kind)
+{
+  switch (kind) {
+  case METRO_ANIM_ENTER_TURNSTILE:
+    return "enter_turnstile";
+  case METRO_ANIM_EXIT_TURNSTILE:
+    return "exit_turnstile";
+  case METRO_ANIM_CONTENT_SLIDE:
+    return "content_slide";
+  default:
+    return "none";
+  }
+}
+
+static void
+metro_voice_stage_ensure_content_cache (HaMetroVoiceStage *self)
+{
+  GtkNative *native;
+  GskRenderer *renderer;
+  GtkSnapshot *snap;
+  g_autoptr (GskRenderNode) node = NULL;
+  graphene_rect_t bounds;
+
+  if (self == NULL || self->content_cache != NULL || self->child == NULL ||
+      !gtk_widget_get_mapped (GTK_WIDGET (self)) ||
+      !gtk_widget_get_child_visible (self->child) ||
+      gtk_widget_get_width (self->child) < 2 ||
+      gtk_widget_get_height (self->child) < 2)
+    return;
+
+  native = gtk_widget_get_native (GTK_WIDGET (self));
+  renderer = native != NULL ? gtk_native_get_renderer (native) : NULL;
+  if (renderer == NULL || !gsk_renderer_is_realized (renderer))
+    return;
+
+  snap = gtk_snapshot_new ();
+  gtk_widget_snapshot_child (GTK_WIDGET (self), self->child, snap);
+  node = gtk_snapshot_free_to_node (snap);
+  if (node == NULL)
+    return;
+
+  gsk_render_node_get_bounds (node, &bounds);
+  if (bounds.size.width < 2.0f || bounds.size.height < 2.0f)
+    return;
+
+  bounds.origin.x -= 2.0f;
+  bounds.origin.y -= 2.0f;
+  bounds.size.width += 4.0f;
+  bounds.size.height += 4.0f;
+  self->content_cache = gsk_renderer_render_texture (renderer, node, &bounds);
+  self->content_bounds = bounds;
+  self->cache_w = gtk_widget_get_width (GTK_WIDGET (self));
+  self->cache_h = gtk_widget_get_height (GTK_WIDGET (self));
+}
+
+static void
+metro_voice_stage_flush_perf (HaMetroVoiceStage *self, int completed_kind)
+{
+  const char *renderer;
+  const char *override_perf;
+  g_autofree char *default_perf = NULL;
+  double fps = 0.0, p50 = 0.0, p95 = 0.0, p99 = 0.0, max_ms = 0.0, paint_avg = 0.0;
+  guint64 total = 0, jank = 0;
+
+  if (self == NULL || self->perf.total_frames == 0)
+    return;
+
+  renderer = veil_detect_renderer_name (GTK_WIDGET (self));
+  override_perf = g_getenv ("HA_SHELL_VOICE_PERF_FILE");
+  if (override_perf == NULL || *override_perf == '\0') {
+    default_perf = g_build_filename (g_get_user_runtime_dir (), "ha-shell-voice-anim-perf.json", NULL);
+    override_perf = default_perf;
+  }
+
+  ha_veil_perf_ring_write_json (&self->perf, renderer, override_perf);
+  ha_veil_perf_ring_stats (&self->perf, &fps, &p50, &p95, &p99, &max_ms, &paint_avg, &total, &jank);
+  ha_log_event (G_LOG_LEVEL_INFO, "ha-overlay", "metro_voice_anim_perf", NULL,
+                "kind=%s renderer=%s fps=%.1f p50_ms=%.2f p95_ms=%.2f max_ms=%.2f paint_ms=%.2f frames=%llu jank=%llu dur_ms=%.1f",
+                metro_anim_kind_name (completed_kind),
+                renderer,
+                fps, p50, p95, max_ms, paint_avg,
+                (unsigned long long) total,
+                (unsigned long long) jank,
+                self->perf.last_duration_ms);
+}
+
+static void
+metro_voice_stage_stop (HaMetroVoiceStage *self, gboolean flush_perf)
+{
+  int completed_kind;
+
+  if (self == NULL)
+    return;
+  completed_kind = self->anim_kind;
+  if (self->tick_id != 0) {
+    gtk_widget_remove_tick_callback (GTK_WIDGET (self), self->tick_id);
+    self->tick_id = 0;
+  }
+  g_clear_object (&self->content_cache);
+  if (flush_perf)
+    metro_voice_stage_flush_perf (self, completed_kind);
+  metro_voice_stage_report_motion (self, FALSE);
+  self->anim_start_us = 0;
+  self->last_tick_us = 0;
+  self->last_paint_ms = 0.0;
+  self->anim_kind = METRO_ANIM_NONE;
+  self->progress = 1.0;
+  self->dismissing = FALSE;
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+}
+
+static gboolean
+on_metro_voice_stage_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer user_data)
+{
+  HaMetroVoiceStage *self = HA_METRO_VOICE_STAGE (user_data);
+  gint64 now_us = gdk_frame_clock_get_frame_time (clock);
+  double interval_ms = 0.0;
+  double dur_us;
+  double u;
+  int completed_kind;
+  gboolean dismiss;
+
+  (void) widget;
+  if (now_us <= 0)
+    now_us = g_get_monotonic_time ();
+  if (self->anim_start_us == 0)
+    self->anim_start_us = now_us;
+
+  if (self->last_tick_us > 0)
+    interval_ms = (double) (now_us - self->last_tick_us) / 1000.0;
+  self->last_tick_us = now_us;
+
+  if (self->anim_kind == METRO_ANIM_ENTER_TURNSTILE)
+    dur_us = 680000.0;
+  else if (self->anim_kind == METRO_ANIM_EXIT_TURNSTILE)
+    dur_us = 420000.0;
+  else
+    dur_us = 460000.0;
+
+  u = CLAMP ((double) (now_us - self->anim_start_us) / dur_us, 0.0, 1.0);
+  self->progress = u;
+
+  if (interval_ms > 0.0) {
+    double dur_ms = (u >= 1.0)
+      ? (double) (now_us - self->anim_start_us) / 1000.0
+      : -1.0;
+    ha_veil_perf_ring_record (&self->perf, interval_ms, self->last_paint_ms, dur_ms);
+  }
+
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+
+  if (u < 1.0)
+    return G_SOURCE_CONTINUE;
+
+  completed_kind = self->anim_kind;
+  dismiss = self->dismissing;
+  self->tick_id = 0;
+  self->anim_start_us = 0;
+  self->last_tick_us = 0;
+  self->anim_kind = METRO_ANIM_NONE;
+  self->progress = 1.0;
+  self->dismissing = FALSE;
+  g_clear_object (&self->content_cache);
+  metro_voice_stage_flush_perf (self, completed_kind);
+  metro_voice_stage_report_motion (self, FALSE);
+
+  if (dismiss && self->owner != NULL)
+    ha_layer_overlay_hide (self->owner);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+metro_voice_stage_start (HaMetroVoiceStage *self, int kind, gboolean reduced_motion)
+{
+  if (self == NULL)
+    return;
+  metro_voice_stage_stop (self, FALSE);
+  ha_veil_perf_ring_reset (&self->perf);
+  self->last_tick_us = 0;
+  self->last_paint_ms = 0.0;
+
+  if (reduced_motion) {
+    self->anim_kind = METRO_ANIM_NONE;
+    self->progress = 1.0;
+    gtk_widget_queue_draw (GTK_WIDGET (self));
+    if (kind == METRO_ANIM_EXIT_TURNSTILE && self->owner != NULL)
+      ha_layer_overlay_hide (self->owner);
+    return;
+  }
+
+  self->anim_kind = kind;
+  self->progress = 0.0;
+  self->anim_start_us = 0;
+  self->dismissing = (kind == METRO_ANIM_EXIT_TURNSTILE);
+  metro_voice_stage_report_motion (self, TRUE);
+  gtk_widget_queue_draw (GTK_WIDGET (self));
+  self->tick_id = gtk_widget_add_tick_callback (GTK_WIDGET (self),
+                                                on_metro_voice_stage_tick,
+                                                self, NULL);
+}
+
+static void
+ha_metro_voice_stage_measure (GtkWidget      *widget,
+                              GtkOrientation  orientation,
+                              int             for_size,
+                              int            *minimum,
+                              int            *natural,
+                              int            *minimum_baseline,
+                              int            *natural_baseline)
+{
+  HaMetroVoiceStage *self = HA_METRO_VOICE_STAGE (widget);
+  int min_s = 0, nat_s = 0;
+
+  if (self->child != NULL && gtk_widget_should_layout (self->child))
+    gtk_widget_measure (self->child, orientation, for_size, &min_s, &nat_s, NULL, NULL);
+
+  if (minimum != NULL)
+    *minimum = min_s;
+  if (natural != NULL)
+    *natural = nat_s;
+  if (minimum_baseline != NULL)
+    *minimum_baseline = -1;
+  if (natural_baseline != NULL)
+    *natural_baseline = -1;
+}
+
+static void
+ha_metro_voice_stage_size_allocate (GtkWidget *widget, int width, int height, int baseline)
+{
+  HaMetroVoiceStage *self = HA_METRO_VOICE_STAGE (widget);
+  GtkAllocation alloc = { 0, 0, width, height };
+  (void) baseline;
+  if (width != self->cache_w || height != self->cache_h)
+    g_clear_object (&self->content_cache);
+  if (self->child != NULL)
+    gtk_widget_size_allocate (self->child, &alloc, -1);
+}
+
+static void
+ha_metro_voice_stage_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
+{
+  HaMetroVoiceStage *self = HA_METRO_VOICE_STAGE (widget);
+  int w = gtk_widget_get_width (widget);
+  int h = gtk_widget_get_height (widget);
+  gint64 t0;
+
+  if (self->child == NULL || w < 2 || h < 2)
+    return;
+
+  if (self->anim_kind == METRO_ANIM_NONE) {
+    gtk_widget_snapshot_child (widget, self->child, snapshot);
+    return;
+  }
+
+  t0 = g_get_monotonic_time ();
+  if (self->content_cache == NULL)
+    metro_voice_stage_ensure_content_cache (self);
+
+  gtk_snapshot_save (snapshot);
+
+  if (self->anim_kind == METRO_ANIM_ENTER_TURNSTILE) {
+    double ease = 1.0 - pow (1.0 - self->progress, 2.8);
+    float deg = (float) (-72.0 * (1.0 - ease));
+    float dx = (float) (68.0 * (1.0 - ease));
+    float alpha = (float) CLAMP (0.08 + 0.92 * MIN (1.0, self->progress / 0.45), 0.0, 1.0);
+    GskTransform *tf = gsk_transform_translate (NULL, &GRAPHENE_POINT_INIT (0.0f, (float) (h * 0.5)));
+    tf = gsk_transform_perspective (tf, 1100.0f);
+    tf = gsk_transform_rotate_3d (tf, deg, graphene_vec3_y_axis ());
+    tf = gsk_transform_translate (tf, &GRAPHENE_POINT_INIT (dx, (float) (-h * 0.5)));
+    gtk_snapshot_transform (snapshot, tf);
+    gsk_transform_unref (tf);
+    gtk_snapshot_push_opacity (snapshot, alpha);
+    if (self->content_cache != NULL)
+      gtk_snapshot_append_texture (snapshot, self->content_cache, &self->content_bounds);
+    else
+      gtk_widget_snapshot_child (widget, self->child, snapshot);
+    gtk_snapshot_pop (snapshot);
+  } else if (self->anim_kind == METRO_ANIM_EXIT_TURNSTILE) {
+    double ease = pow (self->progress, 2.2);
+    float deg = (float) (62.0 * ease);
+    float dx = (float) (-48.0 * ease);
+    float alpha = (float) CLAMP (1.0 - ease, 0.0, 1.0);
+    GskTransform *tf = gsk_transform_translate (NULL, &GRAPHENE_POINT_INIT (0.0f, (float) (h * 0.5)));
+    tf = gsk_transform_perspective (tf, 1100.0f);
+    tf = gsk_transform_rotate_3d (tf, deg, graphene_vec3_y_axis ());
+    tf = gsk_transform_translate (tf, &GRAPHENE_POINT_INIT (dx, (float) (-h * 0.5)));
+    gtk_snapshot_transform (snapshot, tf);
+    gsk_transform_unref (tf);
+    gtk_snapshot_push_opacity (snapshot, alpha);
+    if (self->content_cache != NULL)
+      gtk_snapshot_append_texture (snapshot, self->content_cache, &self->content_bounds);
+    else
+      gtk_widget_snapshot_child (widget, self->child, snapshot);
+    gtk_snapshot_pop (snapshot);
+  } else {
+    double ease = 1.0 - pow (1.0 - self->progress, 2.8);
+    float dx = (float) (72.0 * (1.0 - ease));
+    float alpha = (float) CLAMP (0.50 + 0.50 * ease, 0.0, 1.0);
+    GskTransform *tf = gsk_transform_translate (NULL, &GRAPHENE_POINT_INIT (dx, 0.0f));
+    gtk_snapshot_transform (snapshot, tf);
+    gsk_transform_unref (tf);
+    gtk_snapshot_push_opacity (snapshot, alpha);
+    if (self->content_cache != NULL)
+      gtk_snapshot_append_texture (snapshot, self->content_cache, &self->content_bounds);
+    else
+      gtk_widget_snapshot_child (widget, self->child, snapshot);
+    gtk_snapshot_pop (snapshot);
+  }
+
+  gtk_snapshot_restore (snapshot);
+  self->last_paint_ms = (double) (g_get_monotonic_time () - t0) / 1000.0;
+}
+
+static void
+ha_metro_voice_stage_dispose (GObject *obj)
+{
+  HaMetroVoiceStage *self = HA_METRO_VOICE_STAGE (obj);
+  metro_voice_stage_stop (self, FALSE);
+  g_clear_object (&self->content_cache);
+  g_clear_pointer (&self->child, gtk_widget_unparent);
+  G_OBJECT_CLASS (ha_metro_voice_stage_parent_class)->dispose (obj);
+}
+
+static void
+ha_metro_voice_stage_class_init (HaMetroVoiceStageClass *klass)
+{
+  GObjectClass *obj_class = G_OBJECT_CLASS (klass);
+  GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
+
+  obj_class->dispose = ha_metro_voice_stage_dispose;
+  widget_class->measure = ha_metro_voice_stage_measure;
+  widget_class->size_allocate = ha_metro_voice_stage_size_allocate;
+  widget_class->snapshot = ha_metro_voice_stage_snapshot;
+}
+
+static void
+ha_metro_voice_stage_init (HaMetroVoiceStage *self)
+{
+  self->progress = 1.0;
+  ha_veil_perf_ring_reset (&self->perf);
+}
+
 /* GPU-Native Spatial StandBy Veil & Ambient Recognition Wrapper */
 #define HA_TYPE_STANDBY_VEIL (ha_standby_veil_get_type ())
 G_DECLARE_FINAL_TYPE (HaStandbyVeil, ha_standby_veil, HA, STANDBY_VEIL, GtkWidget)
@@ -510,6 +888,10 @@ struct _HaLayerOverlay {
 
   GtkScale *brightness_scale;
   GtkLabel *brightness_value;
+  GtkWidget *voice_metro_root;
+  GtkWidget *voice_metro_stage;
+  GtkDrawingArea *voice_progress_bar;
+  GtkLabel *voice_metro_kicker;
   GtkDrawingArea *voice_canvas;
   GtkWidget *voice_phase_pill;
   GtkWidget *voice_phase_dot;
@@ -541,6 +923,22 @@ struct _HaLayerOverlay {
   GtkLabel *device_detail;
   GtkWidget *device_actions_box;
   char *active_device_id;
+
+  /* Declarative GenUI card sheet */
+  GtkLabel *ui_card_title;
+  GtkLabel *ui_card_subtitle;
+  GtkWidget *ui_card_voice_bar;
+  GtkLabel *ui_card_voice_label;
+  GtkWidget *ui_card_voice_stop_btn;
+  GtkWidget *ui_card_body;
+  GtkWidget *ui_card_actions;
+  GtkToggleButton *ui_card_pin_btn;
+  guint ui_card_ttl_id;
+  guint ui_card_ttl_s;
+  gboolean ui_card_pinned;
+  gboolean ui_card_voice_active;
+  char *active_ui_card_id;
+
   HaOverlayActionCallback on_refresh;
   gpointer refresh_user_data;
 
@@ -583,12 +981,75 @@ struct _HaLayerOverlay {
   gboolean voice_live_synced;
   guint voice_redraw_id;
   gint64 voice_last_tick_us;
+  gint64 voice_frame_us;
+  double voice_last_paint_ms;
+  HaVeilPerfRing voice_loop_perf;
+  guint64 voice_loop_last_flush_frames;
+  gboolean voice_loop_motion_reported;
   guint wp_listener_id;
   void (*motion_cb) (gboolean active, gpointer user_data);
   gpointer motion_user_data;
   gboolean updating_slider;
   gboolean windowed;
 };
+
+static void
+metro_voice_stage_report_motion (HaMetroVoiceStage *self, gboolean active)
+{
+  active = !!active;
+  if (self == NULL || self->motion_reported == active)
+    return;
+  self->motion_reported = active;
+  if (self->owner != NULL && self->owner->motion_cb != NULL)
+    self->owner->motion_cb (active, self->owner->motion_user_data);
+}
+
+static void
+voice_loop_report_motion (HaLayerOverlay *overlay, gboolean active)
+{
+  active = !!active;
+  if (overlay == NULL || overlay->voice_loop_motion_reported == active)
+    return;
+  if (!active && overlay->voice_metro_stage != NULL &&
+      HA_METRO_VOICE_STAGE (overlay->voice_metro_stage)->motion_reported)
+    return;
+  overlay->voice_loop_motion_reported = active;
+  if (overlay->motion_cb != NULL)
+    overlay->motion_cb (active, overlay->motion_user_data);
+}
+
+static void
+flush_voice_loop_perf (HaLayerOverlay *overlay)
+{
+  const char *renderer;
+  const char *override_perf;
+  g_autofree char *default_perf = NULL;
+  double fps = 0.0, p50 = 0.0, p95 = 0.0, p99 = 0.0, max_ms = 0.0, paint_avg = 0.0;
+  guint64 total = 0, jank = 0;
+
+  if (overlay == NULL || overlay->voice_loop_perf.total_frames < 10 ||
+      overlay->voice_loop_perf.total_frames == overlay->voice_loop_last_flush_frames ||
+      overlay->voice_canvas == NULL)
+    return;
+
+  overlay->voice_loop_last_flush_frames = overlay->voice_loop_perf.total_frames;
+  renderer = veil_detect_renderer_name (GTK_WIDGET (overlay->voice_canvas));
+  override_perf = g_getenv ("HA_SHELL_VOICE_LOOP_PERF_FILE");
+  if (override_perf == NULL || *override_perf == '\0') {
+    default_perf = g_build_filename (g_get_user_runtime_dir (), "ha-shell-voice-loop-perf.json", NULL);
+    override_perf = default_perf;
+  }
+
+  ha_veil_perf_ring_write_json (&overlay->voice_loop_perf, renderer, override_perf);
+  ha_veil_perf_ring_stats (&overlay->voice_loop_perf, &fps, &p50, &p95, &p99, &max_ms, &paint_avg, &total, &jank);
+  ha_log_event (G_LOG_LEVEL_INFO, "ha-overlay", "metro_voice_loop_perf", NULL,
+                "profile=%s renderer=%s fps=%.1f p50_ms=%.2f p95_ms=%.2f max_ms=%.2f paint_ms=%.2f frames=%llu jank=%llu",
+                ha_voice_motion_profile_name (overlay->voice_profile),
+                renderer,
+                fps, p50, p95, max_ms, paint_avg,
+                (unsigned long long) total,
+                (unsigned long long) jank);
+}
 
 static void
 on_voice_draw (GtkDrawingArea *area,
@@ -598,8 +1059,26 @@ on_voice_draw (GtkDrawingArea *area,
                gpointer        user_data)
 {
   HaLayerOverlay *overlay = user_data;
+  gint64 t0 = g_get_monotonic_time ();
+  gint64 frame_t = overlay->voice_frame_us > 0 ? overlay->voice_frame_us : t0;
   (void) area;
-  ha_voice_motion_render (cr, width, height, overlay->voice_profile, g_get_monotonic_time ());
+  ha_voice_motion_render (cr, width, height, overlay->voice_profile, frame_t);
+  overlay->voice_last_paint_ms += (double) (g_get_monotonic_time () - t0) / 1000.0;
+}
+
+static void
+on_voice_progress_draw (GtkDrawingArea *area,
+                        cairo_t        *cr,
+                        int             width,
+                        int             height,
+                        gpointer        user_data)
+{
+  HaLayerOverlay *overlay = user_data;
+  gint64 t0 = g_get_monotonic_time ();
+  gint64 frame_t = overlay->voice_frame_us > 0 ? overlay->voice_frame_us : t0;
+  (void) area;
+  ha_voice_motion_render_metro_dots (cr, width, height, overlay->voice_profile, frame_t);
+  overlay->voice_last_paint_ms += (double) (g_get_monotonic_time () - t0) / 1000.0;
 }
 
 static gboolean
@@ -615,16 +1094,34 @@ on_voice_tick (GtkWidget     *widget,
       !ha_voice_motion_profile_animates (overlay->voice_profile)) {
     overlay->voice_redraw_id = 0;
     overlay->voice_last_tick_us = 0;
+    flush_voice_loop_perf (overlay);
+    voice_loop_report_motion (overlay, FALSE);
     return G_SOURCE_REMOVE;
   }
 
   now_us = gdk_frame_clock_get_frame_time (clock);
   if (now_us <= 0)
     now_us = g_get_monotonic_time ();
-  if (overlay->voice_last_tick_us == 0 || (now_us - overlay->voice_last_tick_us) >= 30000) {
-    overlay->voice_last_tick_us = now_us;
-    gtk_widget_queue_draw (widget);
+
+  if (overlay->voice_last_tick_us > 0) {
+    double interval_ms = (double) (now_us - overlay->voice_last_tick_us) / 1000.0;
+    ha_veil_perf_ring_record (&overlay->voice_loop_perf,
+                              interval_ms,
+                              overlay->voice_last_paint_ms,
+                              -1.0);
   }
+  overlay->voice_last_paint_ms = 0.0;
+  overlay->voice_last_tick_us = now_us;
+  overlay->voice_frame_us = now_us;
+
+  gtk_widget_queue_draw (widget);
+  if (overlay->voice_progress_bar != NULL)
+    gtk_widget_queue_draw (GTK_WIDGET (overlay->voice_progress_bar));
+
+  if (overlay->voice_loop_perf.total_frames >= 90 &&
+      (overlay->voice_loop_perf.total_frames % 90) == 0)
+    flush_voice_loop_perf (overlay);
+
   return G_SOURCE_CONTINUE;
 }
 
@@ -637,7 +1134,12 @@ sync_voice_timer (HaLayerOverlay *overlay)
                         overlay->voice_canvas != NULL;
   if (should_run) {
     if (overlay->voice_redraw_id == 0) {
+      ha_veil_perf_ring_reset (&overlay->voice_loop_perf);
       overlay->voice_last_tick_us = 0;
+      overlay->voice_frame_us = g_get_monotonic_time ();
+      overlay->voice_last_paint_ms = 0.0;
+      overlay->voice_loop_last_flush_frames = 0;
+      voice_loop_report_motion (overlay, TRUE);
       overlay->voice_redraw_id = gtk_widget_add_tick_callback (
         GTK_WIDGET (overlay->voice_canvas), on_voice_tick, overlay, NULL);
     }
@@ -646,6 +1148,8 @@ sync_voice_timer (HaLayerOverlay *overlay)
       gtk_widget_remove_tick_callback (GTK_WIDGET (overlay->voice_canvas), overlay->voice_redraw_id);
     overlay->voice_redraw_id = 0;
     overlay->voice_last_tick_us = 0;
+    flush_voice_loop_perf (overlay);
+    voice_loop_report_motion (overlay, FALSE);
   }
 }
 
@@ -1944,66 +2448,72 @@ sync_voice_phase_ui (HaLayerOverlay *overlay)
   };
   gboolean zh = ha_i18n_language_is_zh ();
   const char *phase_cls = "hv-phase-idle";
-  const char *phase_text = zh ? "待命 · 随时唤醒" : "Ready · Wake anytime";
+  const char *phase_text = zh ? "语音待命" : "ready";
   gboolean show_chips = TRUE;
+  gboolean was_synced;
 
   if (overlay == NULL)
     return;
   if (overlay->voice_ui_synced && overlay->voice_ui_profile == overlay->voice_profile)
     return;
+  was_synced = overlay->voice_ui_synced;
   overlay->voice_ui_synced = TRUE;
   overlay->voice_ui_profile = overlay->voice_profile;
 
   switch (overlay->voice_profile) {
   case HA_VOICE_MOTION_LISTENING:
     phase_cls = "hv-phase-listening";
-    phase_text = zh ? "正在聆听" : "Listening";
+    phase_text = zh ? "正在聆听" : "listening";
     show_chips = FALSE;
     break;
   case HA_VOICE_MOTION_STT:
     phase_cls = "hv-phase-stt";
-    phase_text = zh ? "语音识别中" : "Transcribing";
+    phase_text = zh ? "语音识别" : "transcribing";
     show_chips = FALSE;
     break;
   case HA_VOICE_MOTION_THINKING:
     phase_cls = "hv-phase-thinking";
-    phase_text = zh ? "思考中" : "Thinking";
+    phase_text = zh ? "正在思考" : "thinking";
     show_chips = FALSE;
     break;
   case HA_VOICE_MOTION_SPEAKING:
     phase_cls = "hv-phase-speaking";
-    phase_text = zh ? "正在播报" : "Speaking";
+    phase_text = zh ? "正在播报" : "speaking";
     show_chips = FALSE;
     break;
   case HA_VOICE_MOTION_PAUSED:
     phase_cls = "hv-phase-paused";
-    phase_text = zh ? "已暂停" : "Paused";
+    phase_text = zh ? "已暂停" : "paused";
     show_chips = TRUE;
     break;
   case HA_VOICE_MOTION_RESUME:
     phase_cls = "hv-phase-listening";
-    phase_text = zh ? "继续聆听" : "Resuming";
+    phase_text = zh ? "继续聆听" : "resuming";
     show_chips = FALSE;
     break;
   case HA_VOICE_MOTION_ERROR:
     phase_cls = "hv-phase-error";
-    phase_text = zh ? "连接异常" : "Attention Needed";
+    phase_text = zh ? "连接异常" : "attention";
     show_chips = TRUE;
     break;
   case HA_VOICE_MOTION_IDLE:
   default:
     phase_cls = "hv-phase-idle";
-    phase_text = zh ? "待命 · 随时唤醒" : "Ready · Wake anytime";
+    phase_text = zh ? "语音待命" : "ready";
     show_chips = TRUE;
     break;
   }
 
   for (guint i = 0; i < G_N_ELEMENTS (PHASE_CLASSES); i++) {
+    if (overlay->voice_metro_root != NULL)
+      gtk_widget_remove_css_class (overlay->voice_metro_root, PHASE_CLASSES[i]);
     if (overlay->voice_phase_pill != NULL)
       gtk_widget_remove_css_class (overlay->voice_phase_pill, PHASE_CLASSES[i]);
     if (overlay->voice_summary != NULL)
       gtk_widget_remove_css_class (GTK_WIDGET (overlay->voice_summary), PHASE_CLASSES[i]);
   }
+  if (overlay->voice_metro_root != NULL)
+    gtk_widget_add_css_class (overlay->voice_metro_root, phase_cls);
   if (overlay->voice_phase_pill != NULL)
     gtk_widget_add_css_class (overlay->voice_phase_pill, phase_cls);
   if (overlay->voice_summary != NULL)
@@ -2022,6 +2532,28 @@ sync_voice_phase_ui (HaLayerOverlay *overlay)
       gtk_widget_set_visible (overlay->voice_resume_btn, show_resume);
     if (overlay->voice_active_bar != NULL)
       gtk_widget_set_visible (overlay->voice_active_bar, show_stop || show_resume);
+  }
+
+  if (was_synced &&
+      overlay->mode == HA_OVERLAY_MODE_VOICE &&
+      overlay->voice_metro_stage != NULL) {
+    HaMetroVoiceStage *stage = HA_METRO_VOICE_STAGE (overlay->voice_metro_stage);
+    if (stage->anim_kind == METRO_ANIM_NONE)
+      metro_voice_stage_start (stage, METRO_ANIM_CONTENT_SLIDE, overlay->reduced_motion);
+  }
+}
+
+static void
+on_metro_voice_close_clicked (GtkButton *btn, HaLayerOverlay *overlay)
+{
+  (void) btn;
+  if (overlay == NULL)
+    return;
+  if (overlay->voice_metro_stage != NULL && !overlay->reduced_motion) {
+    metro_voice_stage_start (HA_METRO_VOICE_STAGE (overlay->voice_metro_stage),
+                             METRO_ANIM_EXIT_TURNSTILE, FALSE);
+  } else {
+    ha_layer_overlay_hide (overlay);
   }
 }
 
@@ -2053,11 +2585,11 @@ make_voice_shortcut_chip (const char *icon_name,
                           gpointer    user_data)
 {
   GtkWidget *btn = gtk_button_new ();
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 7);
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
   GtkWidget *ic = gtk_image_new_from_icon_name (icon_name);
   GtkWidget *lbl = gtk_label_new (label);
 
-  gtk_image_set_pixel_size (GTK_IMAGE (ic), 15);
+  gtk_image_set_pixel_size (GTK_IMAGE (ic), 16);
   gtk_box_append (GTK_BOX (box), ic);
   gtk_box_append (GTK_BOX (box), lbl);
   gtk_button_set_child (GTK_BUTTON (btn), box);
@@ -2067,47 +2599,162 @@ make_voice_shortcut_chip (const char *icon_name,
 }
 
 static GtkWidget *
+make_metro_voice_tile (const char *icon_name,
+                       const char *title,
+                       const char *subtitle,
+                       const char *tile_color_class,
+                       GCallback   cb,
+                       gpointer    user_data)
+{
+  GtkWidget *btn = gtk_button_new ();
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
+  GtkWidget *ic = gtk_image_new_from_icon_name (icon_name);
+  GtkWidget *spacer = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *t_lbl = gtk_label_new (title);
+  GtkWidget *s_lbl = gtk_label_new (subtitle);
+
+  gtk_widget_set_hexpand (btn, TRUE);
+  gtk_image_set_pixel_size (GTK_IMAGE (ic), 24);
+  gtk_widget_set_halign (ic, GTK_ALIGN_START);
+  gtk_widget_set_vexpand (spacer, TRUE);
+
+  gtk_widget_add_css_class (t_lbl, "hv-metro-tile-title");
+  gtk_label_set_xalign (GTK_LABEL (t_lbl), 0.0f);
+  gtk_widget_add_css_class (s_lbl, "hv-metro-tile-sub");
+  gtk_label_set_xalign (GTK_LABEL (s_lbl), 0.0f);
+
+  gtk_box_append (GTK_BOX (box), ic);
+  gtk_box_append (GTK_BOX (box), spacer);
+  gtk_box_append (GTK_BOX (box), t_lbl);
+  gtk_box_append (GTK_BOX (box), s_lbl);
+  gtk_button_set_child (GTK_BUTTON (btn), box);
+
+  gtk_widget_add_css_class (btn, "hv-voice-chip");
+  gtk_widget_add_css_class (btn, "hv-metro-tile");
+  if (tile_color_class != NULL && *tile_color_class != '\0')
+    gtk_widget_add_css_class (btn, tile_color_class);
+  g_signal_connect (btn, "clicked", cb, user_data);
+  return btn;
+}
+
+static GtkWidget *
+make_metro_appbar_btn (const char     *icon_name,
+                       const char     *label,
+                       const char     *endpoint,
+                       HaLayerOverlay *overlay)
+{
+  GtkWidget *btn = gtk_button_new ();
+  GtkWidget *col = gtk_box_new (GTK_ORIENTATION_VERTICAL, 5);
+  GtkWidget *ring = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *ic = gtk_image_new_from_icon_name (icon_name);
+  GtkWidget *lbl = gtk_label_new (label);
+
+  gtk_widget_set_halign (ring, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (ring, GTK_ALIGN_CENTER);
+  gtk_widget_set_size_request (ring, 40, 40);
+  gtk_widget_add_css_class (ring, "hv-metro-appbar-ring");
+  gtk_image_set_pixel_size (GTK_IMAGE (ic), 17);
+  gtk_widget_set_halign (ic, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign (ic, GTK_ALIGN_CENTER);
+  gtk_widget_set_hexpand (ic, TRUE);
+  gtk_box_append (GTK_BOX (ring), ic);
+
+  gtk_widget_add_css_class (lbl, "hv-metro-appbar-label");
+  gtk_widget_set_halign (lbl, GTK_ALIGN_CENTER);
+
+  gtk_widget_set_halign (col, GTK_ALIGN_CENTER);
+  gtk_box_append (GTK_BOX (col), ring);
+  gtk_box_append (GTK_BOX (col), lbl);
+  gtk_button_set_child (GTK_BUTTON (btn), col);
+
+  gtk_widget_add_css_class (btn, "hv-voice-dock-btn");
+  if (endpoint != NULL)
+    g_object_set_data_full (G_OBJECT (btn), "ha-endpoint", g_strdup (endpoint), g_free);
+  g_signal_connect (btn, "clicked", G_CALLBACK (on_endpoint_clicked), overlay);
+  return btn;
+}
+
+static GtkWidget *
 build_voice_page (HaLayerOverlay *overlay)
 {
   gboolean zh = ha_i18n_language_is_zh ();
-  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
-  GtkWidget *hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-  GtkWidget *hdr_spacer = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  GtkWidget *close_btn = make_close_btn (overlay);
-  GtkWidget *phase_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
-  GtkWidget *transcript_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
-  GtkWidget *dock = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *root = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *stage_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 16);
+  GtkWidget *title_col = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
+  GtkWidget *close_btn = gtk_button_new_from_icon_name ("window-close-symbolic");
+  GtkWidget *phase_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 14);
+  GtkWidget *main_split = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 48);
+  GtkWidget *transcript_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
+  GtkWidget *visual_col = gtk_box_new (GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *dock = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+  GtkWidget *dock_inner = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 28);
+  HaMetroVoiceStage *stage_w;
+
+  overlay->voice_metro_root = root;
+  gtk_widget_add_css_class (root, "hv-metro-voice-root");
+  gtk_widget_set_hexpand (root, TRUE);
+  gtk_widget_set_vexpand (root, TRUE);
+
+  overlay->voice_progress_bar = GTK_DRAWING_AREA (gtk_drawing_area_new ());
+  gtk_widget_set_hexpand (GTK_WIDGET (overlay->voice_progress_bar), TRUE);
+  gtk_drawing_area_set_content_height (overlay->voice_progress_bar, 6);
+  gtk_drawing_area_set_draw_func (overlay->voice_progress_bar, on_voice_progress_draw, overlay, NULL);
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->voice_progress_bar), "hv-metro-progress-strip");
+
+  overlay->voice_metro_stage = g_object_new (HA_TYPE_METRO_VOICE_STAGE, NULL);
+  gtk_widget_set_hexpand (overlay->voice_metro_stage, TRUE);
+  gtk_widget_set_vexpand (overlay->voice_metro_stage, TRUE);
+  stage_w = HA_METRO_VOICE_STAGE (overlay->voice_metro_stage);
+  stage_w->owner = overlay;
+  stage_w->child = stage_box;
+  gtk_widget_set_parent (stage_box, overlay->voice_metro_stage);
+  gtk_widget_set_hexpand (stage_box, TRUE);
+  gtk_widget_set_vexpand (stage_box, TRUE);
+
+  /* A. Top Panorama Header */
+  gtk_widget_add_css_class (hdr, "hv-metro-voice-header");
+  gtk_widget_set_hexpand (title_col, TRUE);
+  overlay->voice_metro_kicker = GTK_LABEL (gtk_label_new (zh ? "语音指令 · KUKUI" : "KUKUI VOICE"));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->voice_metro_kicker), "hv-metro-kicker");
+  gtk_label_set_xalign (overlay->voice_metro_kicker, 0.0f);
 
   overlay->voice_phase_pill = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class (overlay->voice_phase_pill, "hv-voice-phase-pill");
   gtk_widget_set_valign (overlay->voice_phase_pill, GTK_ALIGN_CENTER);
 
   overlay->voice_phase_dot = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
-  gtk_widget_set_size_request (overlay->voice_phase_dot, 8, 8);
+  gtk_widget_set_size_request (overlay->voice_phase_dot, 5, 44);
   gtk_widget_set_valign (overlay->voice_phase_dot, GTK_ALIGN_CENTER);
   gtk_widget_add_css_class (overlay->voice_phase_dot, "hv-voice-phase-dot");
 
   overlay->voice_phase_label = GTK_LABEL (gtk_label_new (""));
   gtk_widget_add_css_class (GTK_WIDGET (overlay->voice_phase_label), "hv-voice-phase-label");
+  gtk_label_set_xalign (overlay->voice_phase_label, 0.0f);
 
   gtk_box_append (GTK_BOX (phase_box), overlay->voice_phase_dot);
   gtk_box_append (GTK_BOX (phase_box), GTK_WIDGET (overlay->voice_phase_label));
   gtk_box_append (GTK_BOX (overlay->voice_phase_pill), phase_box);
 
-  gtk_widget_set_hexpand (hdr_spacer, TRUE);
-  gtk_box_append (GTK_BOX (hdr), overlay->voice_phase_pill);
-  gtk_box_append (GTK_BOX (hdr), hdr_spacer);
+  gtk_box_append (GTK_BOX (title_col), GTK_WIDGET (overlay->voice_metro_kicker));
+  gtk_box_append (GTK_BOX (title_col), overlay->voice_phase_pill);
+
+  gtk_widget_add_css_class (close_btn, "hv-metro-close-btn");
+  gtk_widget_set_valign (close_btn, GTK_ALIGN_CENTER);
+  g_signal_connect (close_btn, "clicked", G_CALLBACK (on_metro_voice_close_clicked), overlay);
+
+  gtk_box_append (GTK_BOX (hdr), title_col);
   gtk_box_append (GTK_BOX (hdr), close_btn);
 
-  overlay->voice_canvas = GTK_DRAWING_AREA (gtk_drawing_area_new ());
-  gtk_widget_set_hexpand (GTK_WIDGET (overlay->voice_canvas), TRUE);
-  gtk_drawing_area_set_content_height (overlay->voice_canvas, HA_VOICE_MOTION_SURFACE_HEIGHT);
-  gtk_drawing_area_set_draw_func (overlay->voice_canvas, on_voice_draw, overlay, NULL);
+  /* B. Split 2-Column Panorama Content */
+  gtk_widget_add_css_class (main_split, "hv-metro-voice-main");
+  gtk_widget_set_hexpand (main_split, TRUE);
+  gtk_widget_set_vexpand (main_split, TRUE);
 
   overlay->voice_user_query = GTK_LABEL (gtk_label_new (""));
   gtk_widget_add_css_class (GTK_WIDGET (overlay->voice_user_query), "hv-voice-user-query");
-  gtk_label_set_xalign (overlay->voice_user_query, 0.5f);
-  gtk_label_set_justify (overlay->voice_user_query, GTK_JUSTIFY_CENTER);
+  gtk_label_set_xalign (overlay->voice_user_query, 0.0f);
+  gtk_label_set_justify (overlay->voice_user_query, GTK_JUSTIFY_LEFT);
   gtk_label_set_wrap (overlay->voice_user_query, TRUE);
   gtk_label_set_lines (overlay->voice_user_query, 2);
   gtk_label_set_ellipsize (overlay->voice_user_query, PANGO_ELLIPSIZE_END);
@@ -2115,59 +2762,23 @@ build_voice_page (HaLayerOverlay *overlay)
 
   overlay->voice_summary = GTK_LABEL (gtk_label_new (zh ? "语音助手已就绪" : "Voice assistant ready"));
   gtk_widget_add_css_class (GTK_WIDGET (overlay->voice_summary), "hv-voice-transcript");
-  gtk_label_set_xalign (overlay->voice_summary, 0.5f);
-  gtk_label_set_justify (overlay->voice_summary, GTK_JUSTIFY_CENTER);
+  gtk_label_set_xalign (overlay->voice_summary, 0.0f);
+  gtk_label_set_justify (overlay->voice_summary, GTK_JUSTIFY_LEFT);
   gtk_label_set_wrap (overlay->voice_summary, TRUE);
   gtk_label_set_lines (overlay->voice_summary, 5);
   gtk_label_set_ellipsize (overlay->voice_summary, PANGO_ELLIPSIZE_END);
 
-  overlay->voice_detail = GTK_LABEL (gtk_label_new (zh ? "说唤醒词开始对话，或点按下方快捷入口" : "Say the wake word to talk, or tap a shortcut below"));
+  overlay->voice_detail = GTK_LABEL (gtk_label_new (zh ? "说唤醒词开始对话，或点按下方动态磁贴" : "Say the wake word to talk, or tap a live tile below"));
   gtk_widget_add_css_class (GTK_WIDGET (overlay->voice_detail), "hv-voice-sub");
-  gtk_label_set_xalign (overlay->voice_detail, 0.5f);
-  gtk_label_set_justify (overlay->voice_detail, GTK_JUSTIFY_CENTER);
+  gtk_label_set_xalign (overlay->voice_detail, 0.0f);
+  gtk_label_set_justify (overlay->voice_detail, GTK_JUSTIFY_LEFT);
   gtk_label_set_wrap (overlay->voice_detail, TRUE);
   gtk_label_set_lines (overlay->voice_detail, 2);
   gtk_label_set_ellipsize (overlay->voice_detail, PANGO_ELLIPSIZE_END);
 
-  gtk_widget_add_css_class (transcript_box, "hv-voice-transcript-stage");
-  gtk_widget_set_valign (transcript_box, GTK_ALIGN_CENTER);
-  gtk_widget_set_margin_start (transcript_box, 12);
-  gtk_widget_set_margin_end (transcript_box, 12);
-  gtk_box_append (GTK_BOX (transcript_box), GTK_WIDGET (overlay->voice_user_query));
-  gtk_box_append (GTK_BOX (transcript_box), GTK_WIDGET (overlay->voice_summary));
-  gtk_box_append (GTK_BOX (transcript_box), GTK_WIDGET (overlay->voice_detail));
-
-  overlay->voice_chips_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
-  gtk_widget_add_css_class (overlay->voice_chips_box, "hv-voice-chips");
-  gtk_widget_set_halign (overlay->voice_chips_box, GTK_ALIGN_CENTER);
-  gtk_box_append (GTK_BOX (overlay->voice_chips_box),
-                  make_voice_shortcut_chip ("emblem-system-symbolic",
-                                            zh ? "控制中心" : "Controls",
-                                            G_CALLBACK (on_voice_chip_controls_clicked),
-                                            overlay));
-  gtk_box_append (GTK_BOX (overlay->voice_chips_box),
-                  make_voice_shortcut_chip ("kukui-light-symbolic",
-                                            zh ? "全屋设备" : "Devices",
-                                            G_CALLBACK (on_voice_chip_devices_clicked),
-                                            overlay));
-  gtk_box_append (GTK_BOX (overlay->voice_chips_box),
-                  make_voice_shortcut_chip ("kukui-media-symbolic",
-                                            zh ? "媒体控制" : "Media",
-                                            G_CALLBACK (on_voice_chip_media_clicked),
-                                            overlay));
-  {
-    GtkWidget *pause_chip = make_voice_shortcut_chip ("kukui-pause-symbolic",
-                                                      zh ? "暂停唤醒" : "Pause",
-                                                      G_CALLBACK (on_endpoint_clicked),
-                                                      overlay);
-    g_object_set_data_full (G_OBJECT (pause_chip), "ha-endpoint",
-                            g_strdup ("/api/v1/voice/pause"), g_free);
-    gtk_box_append (GTK_BOX (overlay->voice_chips_box), pause_chip);
-  }
-
-  overlay->voice_active_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  overlay->voice_active_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
   gtk_widget_add_css_class (overlay->voice_active_bar, "hv-voice-active-bar");
-  gtk_widget_set_halign (overlay->voice_active_bar, GTK_ALIGN_CENTER);
+  gtk_widget_set_halign (overlay->voice_active_bar, GTK_ALIGN_START);
   gtk_widget_set_visible (overlay->voice_active_bar, FALSE);
 
   overlay->voice_stop_btn = make_voice_shortcut_chip ("media-playback-stop-symbolic",
@@ -2190,41 +2801,107 @@ build_voice_page (HaLayerOverlay *overlay)
   gtk_widget_set_visible (overlay->voice_resume_btn, FALSE);
   gtk_box_append (GTK_BOX (overlay->voice_active_bar), overlay->voice_resume_btn);
 
-  gtk_widget_add_css_class (dock, "hv-voice-dock");
-  gtk_box_set_homogeneous (GTK_BOX (dock), TRUE);
-  overlay->voice_mute_btn = make_cc_tile_btn ("audio-volume-muted-symbolic",
-                                              zh ? "静音" : "Mute",
-                                              "/api/v1/voice/audio/mute/toggle",
-                                              "hv-voice-dock-btn",
-                                              overlay);
-  overlay->voice_night_btn = make_cc_tile_btn ("weather-clear-night-symbolic",
-                                               zh ? "夜间" : "Night",
-                                               "/api/v1/voice/audio/night/toggle",
-                                               "hv-voice-dock-btn",
-                                               overlay);
-  gtk_box_append (GTK_BOX (dock), overlay->voice_mute_btn);
-  gtk_box_append (GTK_BOX (dock), overlay->voice_night_btn);
-  gtk_box_append (GTK_BOX (dock),
-                  make_cc_tile_btn ("audio-volume-low-symbolic",
-                                    zh ? "音量 −" : "Vol −",
-                                    "/api/v1/voice/audio/volume/down",
-                                    "hv-voice-dock-btn",
-                                    overlay));
-  gtk_box_append (GTK_BOX (dock),
-                  make_cc_tile_btn ("audio-volume-high-symbolic",
-                                    zh ? "音量 +" : "Vol +",
-                                    "/api/v1/voice/audio/volume/up",
-                                    "hv-voice-dock-btn",
-                                    overlay));
+  gtk_widget_add_css_class (transcript_box, "hv-voice-transcript-stage");
+  gtk_widget_set_hexpand (transcript_box, TRUE);
+  gtk_widget_set_valign (transcript_box, GTK_ALIGN_CENTER);
+  gtk_box_append (GTK_BOX (transcript_box), GTK_WIDGET (overlay->voice_user_query));
+  gtk_box_append (GTK_BOX (transcript_box), GTK_WIDGET (overlay->voice_summary));
+  gtk_box_append (GTK_BOX (transcript_box), GTK_WIDGET (overlay->voice_detail));
+  gtk_box_append (GTK_BOX (transcript_box), overlay->voice_active_bar);
 
-  gtk_box_append (GTK_BOX (box), hdr);
-  gtk_box_append (GTK_BOX (box), GTK_WIDGET (overlay->voice_canvas));
-  gtk_box_append (GTK_BOX (box), transcript_box);
-  gtk_box_append (GTK_BOX (box), overlay->voice_chips_box);
-  gtk_box_append (GTK_BOX (box), overlay->voice_active_bar);
-  gtk_box_append (GTK_BOX (box), dock);
+  overlay->voice_canvas = GTK_DRAWING_AREA (gtk_drawing_area_new ());
+  gtk_drawing_area_set_content_width (overlay->voice_canvas, 340);
+  gtk_drawing_area_set_content_height (overlay->voice_canvas, 280);
+  gtk_drawing_area_set_draw_func (overlay->voice_canvas, on_voice_draw, overlay, NULL);
+
+  gtk_widget_add_css_class (visual_col, "hv-metro-visual-col");
+  gtk_widget_set_valign (visual_col, GTK_ALIGN_CENTER);
+  gtk_widget_set_halign (visual_col, GTK_ALIGN_END);
+  gtk_box_append (GTK_BOX (visual_col), GTK_WIDGET (overlay->voice_canvas));
+
+  gtk_box_append (GTK_BOX (main_split), transcript_box);
+  gtk_box_append (GTK_BOX (main_split), visual_col);
+
+  /* C. Vibrant Flat 0px Metro Live Tiles Row */
+  overlay->voice_chips_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 12);
+  gtk_box_set_homogeneous (GTK_BOX (overlay->voice_chips_box), TRUE);
+  gtk_widget_add_css_class (overlay->voice_chips_box, "hv-voice-chips");
+  gtk_widget_add_css_class (overlay->voice_chips_box, "hv-metro-tiles-row");
+  gtk_box_append (GTK_BOX (overlay->voice_chips_box),
+                  make_metro_voice_tile ("emblem-system-symbolic",
+                                         zh ? "控制中心" : "Controls",
+                                         zh ? "快捷开关与亮度" : "Quick toggles",
+                                         "hv-metro-tile-cobalt",
+                                         G_CALLBACK (on_voice_chip_controls_clicked),
+                                         overlay));
+  gtk_box_append (GTK_BOX (overlay->voice_chips_box),
+                  make_metro_voice_tile ("kukui-light-symbolic",
+                                         zh ? "全屋设备" : "Devices",
+                                         zh ? "灯光与环境控制" : "Lights & climate",
+                                         "hv-metro-tile-teal",
+                                         G_CALLBACK (on_voice_chip_devices_clicked),
+                                         overlay));
+  gtk_box_append (GTK_BOX (overlay->voice_chips_box),
+                  make_metro_voice_tile ("kukui-media-symbolic",
+                                         zh ? "媒体控制" : "Media",
+                                         zh ? "播放与音源切换" : "Playback & source",
+                                         "hv-metro-tile-magenta",
+                                         G_CALLBACK (on_voice_chip_media_clicked),
+                                         overlay));
+  {
+    GtkWidget *pause_tile = make_metro_voice_tile ("kukui-pause-symbolic",
+                                                   zh ? "暂停唤醒" : "Pause Wake",
+                                                   zh ? "静默待机模式" : "Hold microphone",
+                                                   "hv-metro-tile-orange",
+                                                   G_CALLBACK (on_endpoint_clicked),
+                                                   overlay);
+    g_object_set_data_full (G_OBJECT (pause_tile), "ha-endpoint",
+                            g_strdup ("/api/v1/voice/pause"), g_free);
+    gtk_box_append (GTK_BOX (overlay->voice_chips_box), pause_tile);
+  }
+
+  /* D. Flush Bottom Windows Phone / Metro AppBar */
+  gtk_widget_add_css_class (dock, "hv-voice-dock");
+  gtk_widget_add_css_class (dock, "hv-metro-appbar");
+  gtk_widget_set_hexpand (dock, TRUE);
+  gtk_widget_set_vexpand (dock, FALSE);
+  gtk_widget_set_valign (dock, GTK_ALIGN_END);
+  gtk_widget_set_halign (dock_inner, GTK_ALIGN_CENTER);
+  gtk_widget_set_hexpand (dock_inner, TRUE);
+  gtk_box_set_homogeneous (GTK_BOX (dock_inner), TRUE);
+
+  overlay->voice_mute_btn = make_metro_appbar_btn ("audio-volume-muted-symbolic",
+                                                   zh ? "静音" : "mute",
+                                                   "/api/v1/voice/audio/mute/toggle",
+                                                   overlay);
+  overlay->voice_night_btn = make_metro_appbar_btn ("weather-clear-night-symbolic",
+                                                    zh ? "夜间" : "night",
+                                                    "/api/v1/voice/audio/night/toggle",
+                                                    overlay);
+  gtk_box_append (GTK_BOX (dock_inner), overlay->voice_mute_btn);
+  gtk_box_append (GTK_BOX (dock_inner), overlay->voice_night_btn);
+  gtk_box_append (GTK_BOX (dock_inner),
+                  make_metro_appbar_btn ("audio-volume-low-symbolic",
+                                         zh ? "音量 −" : "vol −",
+                                         "/api/v1/voice/audio/volume/down",
+                                         overlay));
+  gtk_box_append (GTK_BOX (dock_inner),
+                  make_metro_appbar_btn ("audio-volume-high-symbolic",
+                                         zh ? "音量 +" : "vol +",
+                                         "/api/v1/voice/audio/volume/up",
+                                         overlay));
+  gtk_box_append (GTK_BOX (dock), dock_inner);
+
+  gtk_box_append (GTK_BOX (stage_box), hdr);
+  gtk_box_append (GTK_BOX (stage_box), main_split);
+  gtk_box_append (GTK_BOX (stage_box), overlay->voice_chips_box);
+  gtk_box_append (GTK_BOX (stage_box), dock);
+
+  gtk_box_append (GTK_BOX (root), GTK_WIDGET (overlay->voice_progress_bar));
+  gtk_box_append (GTK_BOX (root), overlay->voice_metro_stage);
+
   sync_voice_phase_ui (overlay);
-  return box;
+  return root;
 }
 
 static GtkWidget *
@@ -2978,6 +3655,241 @@ build_device_page (HaLayerOverlay *overlay)
   return box;
 }
 
+static void
+on_ui_card_agent_post_done (GObject *source, GAsyncResult *result, gpointer user_data)
+{
+  HaLayerOverlay *overlay = user_data;
+  g_autoptr (GError) error = NULL;
+  if (!ha_agent_client_post_path_finish (source, result, &error) &&
+      !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+    g_warning ("ha-shell ui card request failed: %s", error->message);
+    return;
+  }
+  if (overlay != NULL && overlay->on_refresh != NULL)
+    overlay->on_refresh (overlay->refresh_user_data);
+}
+
+static gboolean
+on_ui_card_ttl_expired (gpointer user_data)
+{
+  HaLayerOverlay *overlay = user_data;
+  overlay->ui_card_ttl_id = 0;
+  if (!overlay->ui_card_pinned && overlay->mode == HA_OVERLAY_MODE_UI_CARD)
+    ha_layer_overlay_hide (overlay);
+  return G_SOURCE_REMOVE;
+}
+
+static void
+arm_ui_card_ttl (HaLayerOverlay *overlay)
+{
+  g_clear_handle_id (&overlay->ui_card_ttl_id, g_source_remove);
+  if (overlay->ui_card_pinned)
+    return;
+  guint ttl_s = overlay->ui_card_ttl_s > 0 ? overlay->ui_card_ttl_s : 30;
+  ttl_s = CLAMP (ttl_s, 5, 600);
+  overlay->ui_card_ttl_id = g_timeout_add_seconds (ttl_s, on_ui_card_ttl_expired, overlay);
+}
+
+static void
+on_ui_card_pin_toggled (GtkToggleButton *btn, HaLayerOverlay *overlay)
+{
+  overlay->ui_card_pinned = gtk_toggle_button_get_active (btn);
+  if (overlay->ui_card_pinned) {
+    g_clear_handle_id (&overlay->ui_card_ttl_id, g_source_remove);
+  } else if (overlay->mode == HA_OVERLAY_MODE_UI_CARD) {
+    arm_ui_card_ttl (overlay);
+  }
+}
+
+static void
+on_ui_card_close_clicked (GtkButton *btn, HaLayerOverlay *overlay)
+{
+  (void) btn;
+  ha_agent_client_post_path_async (G_OBJECT (overlay->window),
+                                   "/api/v1/ui/card/dismiss",
+                                   overlay->cancellable,
+                                   NULL,
+                                   NULL);
+  ha_layer_overlay_dismiss_ui_card (overlay);
+}
+
+static void
+on_ui_card_action_clicked (GtkButton *btn, HaLayerOverlay *overlay)
+{
+  const char *payload = g_object_get_data (G_OBJECT (btn), "ha-ui-card-action");
+  if (payload == NULL || *payload == '\0')
+    return;
+  ha_agent_client_post_json_async (G_OBJECT (btn),
+                                   "/api/v1/ui/card/action",
+                                   payload,
+                                   overlay->cancellable,
+                                   on_ui_card_agent_post_done,
+                                   overlay);
+}
+
+static void
+on_ui_card_check_toggled (GtkCheckButton *btn, HaLayerOverlay *overlay)
+{
+  const char *entity_id = g_object_get_data (G_OBJECT (btn), "ha-todo-entity");
+  const char *item_id = g_object_get_data (G_OBJECT (btn), "ha-todo-item");
+  const char *raw_action = g_object_get_data (G_OBJECT (btn), "ha-todo-action");
+  gboolean active = gtk_check_button_get_active (btn);
+  g_autofree char *payload = NULL;
+
+  if (active)
+    gtk_widget_add_css_class (GTK_WIDGET (btn), "dim-label");
+  else
+    gtk_widget_remove_css_class (GTK_WIDGET (btn), "dim-label");
+
+  if (raw_action != NULL && *raw_action != '\0') {
+    payload = g_strdup (raw_action);
+  } else if (entity_id != NULL && *entity_id != '\0' && item_id != NULL && *item_id != '\0') {
+    g_autoptr (JsonBuilder) b = json_builder_new ();
+    json_builder_begin_object (b);
+    json_builder_set_member_name (b, "type");
+    json_builder_add_string_value (b, "ha_service");
+    json_builder_set_member_name (b, "service");
+    json_builder_add_string_value (b, "todo.update_item");
+    json_builder_set_member_name (b, "data");
+    json_builder_begin_object (b);
+    json_builder_set_member_name (b, "entity_id");
+    json_builder_add_string_value (b, entity_id);
+    json_builder_set_member_name (b, "item");
+    json_builder_add_string_value (b, item_id);
+    json_builder_set_member_name (b, "status");
+    json_builder_add_string_value (b, active ? "completed" : "needs_action");
+    json_builder_end_object (b);
+    json_builder_end_object (b);
+    g_autoptr (JsonNode) node = json_builder_get_root (b);
+    payload = json_to_string (node, FALSE);
+  }
+  if (payload != NULL) {
+    ha_agent_client_post_json_async (G_OBJECT (btn),
+                                     "/api/v1/ui/card/action",
+                                     payload,
+                                     overlay->cancellable,
+                                     on_ui_card_agent_post_done,
+                                     overlay);
+  }
+}
+
+static void
+sync_ui_card_voice_bar (HaLayerOverlay *overlay)
+{
+  const char *phase_txt;
+  const char *sum_txt;
+  gboolean show;
+  gboolean can_stop;
+
+  if (overlay == NULL || overlay->ui_card_voice_bar == NULL)
+    return;
+
+  show = overlay->ui_card_voice_active && overlay->voice_profile != HA_VOICE_MOTION_IDLE;
+  if (show && overlay->ui_card_voice_label != NULL) {
+    g_autofree char *joined = NULL;
+    phase_txt = overlay->voice_phase_label != NULL
+      ? gtk_label_get_text (overlay->voice_phase_label)
+      : "";
+    sum_txt = overlay->voice_summary != NULL
+      ? gtk_label_get_text (overlay->voice_summary)
+      : "";
+    if (phase_txt != NULL && *phase_txt != '\0' &&
+        sum_txt != NULL && *sum_txt != '\0' &&
+        g_strcmp0 (phase_txt, sum_txt) != 0)
+      joined = g_strdup_printf ("%s · %s", phase_txt, sum_txt);
+    else if (sum_txt != NULL && *sum_txt != '\0')
+      joined = g_strdup (sum_txt);
+    else
+      joined = g_strdup (phase_txt != NULL ? phase_txt : "");
+    if (g_strcmp0 (gtk_label_get_text (overlay->ui_card_voice_label), joined) != 0)
+      gtk_label_set_text (overlay->ui_card_voice_label, joined);
+  }
+  if (overlay->ui_card_voice_stop_btn != NULL) {
+    can_stop = (overlay->voice_profile == HA_VOICE_MOTION_SPEAKING ||
+                overlay->voice_profile == HA_VOICE_MOTION_THINKING);
+    gtk_widget_set_visible (overlay->ui_card_voice_stop_btn, show && can_stop);
+  }
+  gtk_widget_set_visible (overlay->ui_card_voice_bar, show);
+}
+
+static GtkWidget *
+build_ui_card_page (HaLayerOverlay *overlay)
+{
+  gboolean zh = ha_i18n_language_is_zh ();
+  GtkWidget *box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 14);
+  GtkWidget *hdr = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  GtkWidget *title_col = gtk_box_new (GTK_ORIENTATION_VERTICAL, 2);
+  GtkWidget *hdr_btns = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  GtkWidget *close_btn = gtk_button_new_from_icon_name ("kukui-close-symbolic");
+  GtkWidget *scroll = gtk_scrolled_window_new ();
+
+  overlay->ui_card_title = GTK_LABEL (gtk_label_new (zh ? "智能卡片" : "Smart Card"));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->ui_card_title), "ha-overlay-title");
+  gtk_label_set_xalign (overlay->ui_card_title, 0.0f);
+  gtk_label_set_ellipsize (overlay->ui_card_title, PANGO_ELLIPSIZE_END);
+
+  overlay->ui_card_subtitle = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->ui_card_subtitle), "bento-card-meta");
+  gtk_label_set_xalign (overlay->ui_card_subtitle, 0.0f);
+  gtk_label_set_ellipsize (overlay->ui_card_subtitle, PANGO_ELLIPSIZE_END);
+  gtk_widget_set_visible (GTK_WIDGET (overlay->ui_card_subtitle), FALSE);
+
+  gtk_widget_set_hexpand (title_col, TRUE);
+  gtk_box_append (GTK_BOX (title_col), GTK_WIDGET (overlay->ui_card_title));
+  gtk_box_append (GTK_BOX (title_col), GTK_WIDGET (overlay->ui_card_subtitle));
+
+  overlay->ui_card_pin_btn = GTK_TOGGLE_BUTTON (gtk_toggle_button_new_with_label (zh ? "固定" : "Pin"));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->ui_card_pin_btn), "ha-pill-btn");
+  g_signal_connect (overlay->ui_card_pin_btn, "toggled", G_CALLBACK (on_ui_card_pin_toggled), overlay);
+
+  gtk_widget_add_css_class (close_btn, "ha-icon-btn");
+  g_signal_connect (close_btn, "clicked", G_CALLBACK (on_ui_card_close_clicked), overlay);
+
+  gtk_box_append (GTK_BOX (hdr_btns), GTK_WIDGET (overlay->ui_card_pin_btn));
+  gtk_box_append (GTK_BOX (hdr_btns), close_btn);
+  gtk_box_append (GTK_BOX (hdr), title_col);
+  gtk_box_append (GTK_BOX (hdr), hdr_btns);
+
+  overlay->ui_card_voice_bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_widget_add_css_class (overlay->ui_card_voice_bar, "hv-voice-active-bar");
+  gtk_widget_set_visible (overlay->ui_card_voice_bar, FALSE);
+
+  overlay->ui_card_voice_label = GTK_LABEL (gtk_label_new (""));
+  gtk_widget_add_css_class (GTK_WIDGET (overlay->ui_card_voice_label), "bento-card-meta");
+  gtk_widget_set_hexpand (GTK_WIDGET (overlay->ui_card_voice_label), TRUE);
+  gtk_label_set_xalign (overlay->ui_card_voice_label, 0.0f);
+  gtk_label_set_ellipsize (overlay->ui_card_voice_label, PANGO_ELLIPSIZE_END);
+
+  overlay->ui_card_voice_stop_btn = make_voice_shortcut_chip ("media-playback-stop-symbolic",
+                                                              zh ? "停止" : "Stop",
+                                                              G_CALLBACK (on_endpoint_clicked),
+                                                              overlay);
+  gtk_widget_add_css_class (overlay->ui_card_voice_stop_btn, "hv-voice-action-stop");
+  g_object_set_data_full (G_OBJECT (overlay->ui_card_voice_stop_btn), "ha-endpoint",
+                          g_strdup ("/api/v1/voice/barge-in"), g_free);
+  gtk_widget_set_visible (overlay->ui_card_voice_stop_btn, FALSE);
+
+  gtk_box_append (GTK_BOX (overlay->ui_card_voice_bar), GTK_WIDGET (overlay->ui_card_voice_label));
+  gtk_box_append (GTK_BOX (overlay->ui_card_voice_bar), overlay->ui_card_voice_stop_btn);
+
+  overlay->ui_card_body = gtk_box_new (GTK_ORIENTATION_VERTICAL, 12);
+  gtk_scrolled_window_set_policy (GTK_SCROLLED_WINDOW (scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_propagate_natural_height (GTK_SCROLLED_WINDOW (scroll), TRUE);
+  gtk_widget_set_size_request (scroll, -1, 320);
+  gtk_widget_set_vexpand (scroll, TRUE);
+  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (scroll), overlay->ui_card_body);
+
+  overlay->ui_card_actions = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  gtk_box_set_homogeneous (GTK_BOX (overlay->ui_card_actions), TRUE);
+  gtk_widget_set_visible (overlay->ui_card_actions, FALSE);
+
+  gtk_box_append (GTK_BOX (box), hdr);
+  gtk_box_append (GTK_BOX (box), overlay->ui_card_voice_bar);
+  gtk_box_append (GTK_BOX (box), scroll);
+  gtk_box_append (GTK_BOX (box), overlay->ui_card_actions);
+  return box;
+}
+
 static GtkWidget *
 build_standby_mode (HaLayerOverlay *overlay)
 {
@@ -3094,7 +4006,9 @@ on_backdrop_released (GtkGestureClick *gesture,
   (void) gesture;
   (void) n_press;
 
-  if (overlay->mode == HA_OVERLAY_MODE_NONE || overlay->mode == HA_OVERLAY_MODE_STANDBY)
+  if (overlay->mode == HA_OVERLAY_MODE_NONE ||
+      overlay->mode == HA_OVERLAY_MODE_STANDBY ||
+      overlay->mode == HA_OVERLAY_MODE_VOICE)
     return;
   if (overlay->sheet_box != NULL &&
       gtk_widget_compute_bounds (overlay->sheet_box, overlay->backdrop, &bounds)) {
@@ -3167,8 +4081,8 @@ ha_layer_overlay_new (GtkApplication *app,
 
   overlay->sheet_stack = GTK_STACK (gtk_stack_new ());
   gtk_stack_add_named (overlay->sheet_stack, build_controls_page (overlay), "controls");
-  gtk_stack_add_named (overlay->sheet_stack, build_voice_page (overlay), "voice");
   gtk_stack_add_named (overlay->sheet_stack, build_device_page (overlay), "device");
+  gtk_stack_add_named (overlay->sheet_stack, build_ui_card_page (overlay), "ui-card");
   gtk_stack_add_named (overlay->sheet_stack, build_layout_picker_page (overlay), "layout-picker");
   gtk_stack_add_named (overlay->sheet_stack, build_drawer_page (overlay), "drawer");
 
@@ -3207,6 +4121,7 @@ ha_layer_overlay_new (GtkApplication *app,
   gtk_box_append (GTK_BOX (center_box), overlay->sheet_holder);
 
   gtk_stack_add_named (overlay->mode_stack, center_box, "sheet");
+  gtk_stack_add_named (overlay->mode_stack, build_voice_page (overlay), "voice");
   gtk_stack_add_named (overlay->mode_stack, build_standby_mode (overlay), "standby");
   gtk_box_append (GTK_BOX (overlay->backdrop), GTK_WIDGET (overlay->mode_stack));
 
@@ -3232,6 +4147,7 @@ ha_layer_overlay_free (HaLayerOverlay *overlay)
     ha_wallpaper_remove_listener (overlay->wallpaper, overlay->wp_listener_id);
   g_clear_handle_id (&overlay->voice_auto_hide_id, g_source_remove);
   g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
+  g_clear_handle_id (&overlay->ui_card_ttl_id, g_source_remove);
   if (overlay->voice_redraw_id != 0) {
     if (overlay->voice_canvas != NULL)
       gtk_widget_remove_tick_callback (GTK_WIDGET (overlay->voice_canvas), overlay->voice_redraw_id);
@@ -3246,6 +4162,7 @@ ha_layer_overlay_free (HaLayerOverlay *overlay)
   g_clear_pointer (&overlay->drawer_room_sig, g_free);
   g_clear_pointer (&overlay->settings_view, ha_settings_view_free);
   g_clear_pointer (&overlay->active_device_id, g_free);
+  g_clear_pointer (&overlay->active_ui_card_id, g_free);
   if (overlay->window != NULL)
     gtk_window_destroy (overlay->window);
   g_free (overlay);
@@ -3318,6 +4235,8 @@ overlay_mode_name (HaOverlayMode mode)
     return "layout-picker";
   case HA_OVERLAY_MODE_DRAWER:
     return "drawer";
+  case HA_OVERLAY_MODE_UI_CARD:
+    return "ui-card";
   default:
     return "unknown";
   }
@@ -3350,6 +4269,8 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
   if (mode == HA_OVERLAY_MODE_STANDBY) {
     if (sheet != NULL)
       overlay_sheet_stop (sheet);
+    if (overlay->voice_metro_stage != NULL)
+      metro_voice_stage_stop (HA_METRO_VOICE_STAGE (overlay->voice_metro_stage), FALSE);
     if (overlay->standby_root != NULL) {
       HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
       standby_veil_stop (veil, FALSE);
@@ -3360,7 +4281,33 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
     apply_standby_style_classes (overlay);
     gtk_stack_set_visible_child_name (overlay->mode_stack, "standby");
     gtk_widget_queue_draw (overlay->standby_root);
+  } else if (mode == HA_OVERLAY_MODE_VOICE) {
+    if (sheet != NULL)
+      overlay_sheet_stop (sheet);
+    if (overlay->standby_root != NULL) {
+      HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
+      standby_veil_stop (veil, FALSE);
+      veil->dismissing = FALSE;
+      ha_presence_veil_snap (&veil->state, 0.0);
+    }
+    overlay->voice_auto_opened = FALSE;
+    gtk_widget_remove_css_class (overlay->backdrop, "ha-overlay-backdrop");
+    if (overlay->voice_profile == HA_VOICE_MOTION_IDLE)
+      overlay->voice_ui_synced = FALSE;
+    sync_voice_phase_ui (overlay);
+    gtk_stack_set_visible_child_name (overlay->mode_stack, "voice");
+    if (overlay->voice_metro_stage != NULL && prev_mode != HA_OVERLAY_MODE_VOICE) {
+      metro_voice_stage_start (HA_METRO_VOICE_STAGE (overlay->voice_metro_stage),
+                               METRO_ANIM_ENTER_TURNSTILE,
+                               overlay->reduced_motion);
+    }
+    if (overlay->voice_canvas != NULL)
+      gtk_widget_queue_draw (GTK_WIDGET (overlay->voice_canvas));
+    if (overlay->voice_progress_bar != NULL)
+      gtk_widget_queue_draw (GTK_WIDGET (overlay->voice_progress_bar));
   } else {
+    if (overlay->voice_metro_stage != NULL)
+      metro_voice_stage_stop (HA_METRO_VOICE_STAGE (overlay->voice_metro_stage), FALSE);
     if (overlay->standby_root != NULL) {
       HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
       standby_veil_stop (veil, FALSE);
@@ -3424,13 +4371,11 @@ ha_layer_overlay_show_mode (HaLayerOverlay *overlay, HaOverlayMode mode)
         gtk_widget_set_size_request (overlay->sheet_box, 890, 585);
         sync_layout_picker_active (overlay);
         gtk_stack_set_visible_child_name (overlay->sheet_stack, "layout-picker");
-      } else if (mode == HA_OVERLAY_MODE_VOICE) {
-        overlay->voice_auto_opened = FALSE;
+      } else if (mode == HA_OVERLAY_MODE_UI_CARD) {
         if (overlay->sheet_box != NULL)
-          gtk_widget_add_css_class (overlay->sheet_box, "hv-voice-sheet");
+          gtk_widget_add_css_class (overlay->sheet_box, "hv-device-sheet");
         gtk_widget_set_size_request (overlay->sheet_box, 620, -1);
-        sync_voice_phase_ui (overlay);
-        gtk_stack_set_visible_child_name (overlay->sheet_stack, "voice");
+        gtk_stack_set_visible_child_name (overlay->sheet_stack, "ui-card");
       } else {
         if (overlay->sheet_box != NULL)
           gtk_widget_add_css_class (overlay->sheet_box, "hv-device-sheet");
@@ -3700,6 +4645,495 @@ ha_layer_overlay_get_active_device_id (const HaLayerOverlay *overlay)
   return overlay != NULL ? overlay->active_device_id : NULL;
 }
 
+static char *
+normalize_ui_card_action_json (JsonObject *act_obj)
+{
+  const char *kind = NULL;
+  const char *domain = NULL;
+  const char *service = NULL;
+  const char *text = NULL;
+  JsonObject *data_obj = NULL;
+  g_autoptr (JsonBuilder) b = NULL;
+
+  if (act_obj == NULL)
+    return NULL;
+
+  if (json_object_has_member (act_obj, "type")) {
+    g_autoptr (JsonNode) node = json_node_new (JSON_NODE_OBJECT);
+    json_node_set_object (node, act_obj);
+    return json_to_string (node, FALSE);
+  }
+
+  kind = ha_dashboard_string (act_obj, "kind");
+  if (kind == NULL || *kind == '\0')
+    kind = "prompt";
+
+  domain = ha_dashboard_string (act_obj, "domain");
+  service = ha_dashboard_string (act_obj, "service");
+  text = ha_dashboard_string (act_obj, "text");
+  data_obj = ha_dashboard_object (act_obj, "data");
+
+  b = json_builder_new ();
+  json_builder_begin_object (b);
+  json_builder_set_member_name (b, "type");
+  json_builder_add_string_value (b, kind);
+  if (service != NULL && *service != '\0') {
+    g_autofree char *full_svc = (domain != NULL && *domain != '\0' && strchr (service, '.') == NULL)
+                                  ? g_strdup_printf ("%s.%s", domain, service)
+                                  : g_strdup (service);
+    json_builder_set_member_name (b, "service");
+    json_builder_add_string_value (b, full_svc);
+  }
+  if (text != NULL && *text != '\0') {
+    json_builder_set_member_name (b, "text");
+    json_builder_add_string_value (b, text);
+  }
+  if (data_obj != NULL) {
+    JsonNode *dnode = json_node_new (JSON_NODE_OBJECT);
+    json_node_set_object (dnode, data_obj);
+    json_builder_set_member_name (b, "data");
+    json_builder_add_value (b, dnode);
+  }
+  json_builder_end_object (b);
+  {
+    g_autoptr (JsonNode) root = json_builder_get_root (b);
+    return json_to_string (root, FALSE);
+  }
+}
+
+static void
+append_ui_block_stat_row (GtkWidget *body, JsonObject *blk)
+{
+  JsonArray *items = ha_dashboard_array (blk, "items");
+  GtkWidget *row;
+  guint n;
+
+  if (items == NULL)
+    return;
+  n = json_array_get_length (items);
+  if (n == 0)
+    return;
+
+  row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  gtk_box_set_homogeneous (GTK_BOX (row), TRUE);
+  for (guint i = 0; i < n && i < 4; i++) {
+    JsonNode *inode = json_array_get_element (items, i);
+    JsonObject *item = JSON_NODE_HOLDS_OBJECT (inode) ? json_node_get_object (inode) : NULL;
+    const char *lbl;
+    const char *val;
+    const char *unit;
+    GtkWidget *tile;
+    GtkWidget *l_lbl;
+    GtkWidget *v_lbl;
+    g_autofree char *val_str = NULL;
+
+    if (item == NULL)
+      continue;
+    lbl = ha_dashboard_string (item, "label");
+    val = ha_dashboard_string (item, "value");
+    unit = ha_dashboard_string (item, "unit");
+    val_str = (val != NULL && unit != NULL && *unit != '\0')
+                ? g_strdup_printf ("%s %s", val, unit)
+                : g_strdup (val != NULL ? val : "--");
+
+    tile = gtk_box_new (GTK_ORIENTATION_VERTICAL, 4);
+    gtk_widget_add_css_class (tile, "hv-device-hero");
+    l_lbl = gtk_label_new (lbl != NULL ? lbl : "");
+    gtk_widget_add_css_class (l_lbl, "bento-card-meta");
+    gtk_label_set_xalign (GTK_LABEL (l_lbl), 0.0f);
+    v_lbl = gtk_label_new (val_str);
+    gtk_widget_add_css_class (v_lbl, "ha-overlay-title");
+    gtk_label_set_xalign (GTK_LABEL (v_lbl), 0.0f);
+    gtk_box_append (GTK_BOX (tile), l_lbl);
+    gtk_box_append (GTK_BOX (tile), v_lbl);
+    gtk_box_append (GTK_BOX (row), tile);
+  }
+  gtk_box_append (GTK_BOX (body), row);
+}
+
+static void
+append_ui_block_checklist (HaLayerOverlay *overlay, GtkWidget *body, JsonObject *blk)
+{
+  const char *entity_id = ha_dashboard_string (blk, "entity_id");
+  JsonArray *items = ha_dashboard_array (blk, "items");
+  GtkWidget *list_box;
+  guint n;
+
+  if (items == NULL)
+    return;
+  n = json_array_get_length (items);
+  list_box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  gtk_widget_add_css_class (list_box, "hv-device-hero");
+
+  for (guint i = 0; i < n && i < 16; i++) {
+    JsonNode *inode = json_array_get_element (items, i);
+    JsonObject *item = JSON_NODE_HOLDS_OBJECT (inode) ? json_node_get_object (inode) : NULL;
+    const char *label;
+    const char *uid;
+    const char *status;
+    gboolean checked;
+    GtkWidget *chk;
+    JsonObject *act_obj;
+
+    if (item == NULL)
+      continue;
+    label = ha_dashboard_string (item, "summary");
+    if (label == NULL || *label == '\0')
+      label = ha_dashboard_string (item, "label");
+    uid = ha_dashboard_string (item, "uid");
+    status = ha_dashboard_string (item, "status");
+    checked = (g_strcmp0 (status, "completed") == 0) ||
+              ha_dashboard_bool (item, "checked") ||
+              ha_dashboard_bool (item, "done");
+
+    chk = gtk_check_button_new_with_label (label != NULL ? label : "");
+    gtk_check_button_set_active (GTK_CHECK_BUTTON (chk), checked);
+    if (checked)
+      gtk_widget_add_css_class (chk, "dim-label");
+
+    if (entity_id != NULL && *entity_id != '\0')
+      g_object_set_data_full (G_OBJECT (chk), "ha-todo-entity", g_strdup (entity_id), g_free);
+    if (uid != NULL && *uid != '\0')
+      g_object_set_data_full (G_OBJECT (chk), "ha-todo-item", g_strdup (uid), g_free);
+    else if (label != NULL && *label != '\0')
+      g_object_set_data_full (G_OBJECT (chk), "ha-todo-item", g_strdup (label), g_free);
+
+    act_obj = ha_dashboard_object (item, "action");
+    if (act_obj != NULL) {
+      char *act_json = normalize_ui_card_action_json (act_obj);
+      if (act_json != NULL)
+        g_object_set_data_full (G_OBJECT (chk), "ha-todo-action", act_json, g_free);
+    }
+    g_signal_connect (chk, "toggled", G_CALLBACK (on_ui_card_check_toggled), overlay);
+    gtk_box_append (GTK_BOX (list_box), chk);
+  }
+  gtk_box_append (GTK_BOX (body), list_box);
+}
+
+static void
+append_ui_block_keyvalue (GtkWidget *body, JsonObject *blk)
+{
+  JsonArray *pairs = ha_dashboard_array (blk, "pairs");
+  GtkWidget *box;
+  guint n;
+
+  if (pairs == NULL)
+    pairs = ha_dashboard_array (blk, "items");
+  if (pairs == NULL)
+    pairs = ha_dashboard_array (blk, "rows");
+  if (pairs == NULL)
+    return;
+
+  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 6);
+  gtk_widget_add_css_class (box, "hv-device-hero");
+  n = json_array_get_length (pairs);
+  for (guint i = 0; i < n && i < 12; i++) {
+    JsonNode *pnode = json_array_get_element (pairs, i);
+    JsonObject *pair = JSON_NODE_HOLDS_OBJECT (pnode) ? json_node_get_object (pnode) : NULL;
+    const char *k;
+    const char *v;
+    GtkWidget *row;
+    GtkWidget *kl;
+    GtkWidget *vl;
+
+    if (pair == NULL)
+      continue;
+    k = ha_dashboard_string (pair, "key");
+    if (k == NULL)
+      k = ha_dashboard_string (pair, "label");
+    v = ha_dashboard_string (pair, "value");
+    row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+    kl = gtk_label_new (k != NULL ? k : "");
+    gtk_widget_add_css_class (kl, "bento-card-meta");
+    gtk_label_set_xalign (GTK_LABEL (kl), 0.0f);
+    gtk_widget_set_hexpand (kl, TRUE);
+    vl = gtk_label_new (v != NULL ? v : "");
+    gtk_label_set_xalign (GTK_LABEL (vl), 1.0f);
+    gtk_box_append (GTK_BOX (row), kl);
+    gtk_box_append (GTK_BOX (row), vl);
+    gtk_box_append (GTK_BOX (box), row);
+  }
+  gtk_box_append (GTK_BOX (body), box);
+}
+
+static void
+append_ui_block_timeline (GtkWidget *body, JsonObject *blk)
+{
+  JsonArray *items = ha_dashboard_array (blk, "items");
+  GtkWidget *box;
+  guint n;
+
+  if (items == NULL)
+    return;
+  box = gtk_box_new (GTK_ORIENTATION_VERTICAL, 8);
+  gtk_widget_add_css_class (box, "hv-device-hero");
+  n = json_array_get_length (items);
+  for (guint i = 0; i < n && i < 12; i++) {
+    JsonNode *inode = json_array_get_element (items, i);
+    JsonObject *item = JSON_NODE_HOLDS_OBJECT (inode) ? json_node_get_object (inode) : NULL;
+    const char *t;
+    const char *title;
+    const char *desc;
+    GtkWidget *row;
+    GtkWidget *tl;
+    GtkWidget *dl;
+
+    if (item == NULL)
+      continue;
+    t = ha_dashboard_string (item, "time");
+    title = ha_dashboard_string (item, "title");
+    if (title == NULL)
+      title = ha_dashboard_string (item, "label");
+    desc = ha_dashboard_string (item, "desc");
+    if (desc == NULL)
+      desc = ha_dashboard_string (item, "text");
+
+    row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+    tl = gtk_label_new (t != NULL ? t : "•");
+    gtk_widget_add_css_class (tl, "hv-device-kind-pill");
+    gtk_widget_set_valign (tl, GTK_ALIGN_START);
+    g_autofree char *summary = (desc != NULL && *desc != '\0')
+                                 ? g_strdup_printf ("%s · %s", title != NULL ? title : "", desc)
+                                 : g_strdup (title != NULL ? title : "");
+    dl = gtk_label_new (summary);
+    gtk_label_set_xalign (GTK_LABEL (dl), 0.0f);
+    gtk_label_set_wrap (GTK_LABEL (dl), TRUE);
+    gtk_widget_set_hexpand (dl, TRUE);
+    gtk_box_append (GTK_BOX (row), tl);
+    gtk_box_append (GTK_BOX (row), dl);
+    gtk_box_append (GTK_BOX (box), row);
+  }
+  gtk_box_append (GTK_BOX (body), box);
+}
+
+static void
+append_ui_block_table (GtkWidget *body, JsonObject *blk)
+{
+  JsonArray *headers = ha_dashboard_array (blk, "headers");
+  JsonArray *rows = ha_dashboard_array (blk, "rows");
+  GtkWidget *grid;
+  int row_idx = 0;
+
+  if (headers == NULL)
+    headers = ha_dashboard_array (blk, "columns");
+  if (rows == NULL && headers == NULL)
+    return;
+
+  grid = gtk_grid_new ();
+  gtk_grid_set_column_spacing (GTK_GRID (grid), 12);
+  gtk_grid_set_row_spacing (GTK_GRID (grid), 6);
+  gtk_grid_set_column_homogeneous (GTK_GRID (grid), TRUE);
+  gtk_widget_add_css_class (grid, "hv-device-hero");
+
+  if (headers != NULL) {
+    guint hn = json_array_get_length (headers);
+    for (guint c = 0; c < hn && c < 6; c++) {
+      JsonNode *cn = json_array_get_element (headers, c);
+      const char *txt = JSON_NODE_HOLDS_VALUE (cn) ? json_node_get_string (cn) : "";
+      GtkWidget *lbl = gtk_label_new (txt != NULL ? txt : "");
+      gtk_widget_add_css_class (lbl, "bento-card-meta");
+      gtk_label_set_xalign (GTK_LABEL (lbl), 0.0f);
+      gtk_grid_attach (GTK_GRID (grid), lbl, (int) c, row_idx, 1, 1);
+    }
+    row_idx++;
+  }
+  if (rows != NULL) {
+    guint rn = json_array_get_length (rows);
+    for (guint r = 0; r < rn && r < 10; r++) {
+      JsonNode *rnode = json_array_get_element (rows, r);
+      JsonArray *cells = JSON_NODE_HOLDS_ARRAY (rnode) ? json_node_get_array (rnode) : NULL;
+      guint cn_len;
+      if (cells == NULL)
+        continue;
+      cn_len = json_array_get_length (cells);
+      for (guint c = 0; c < cn_len && c < 6; c++) {
+        JsonNode *cell = json_array_get_element (cells, c);
+        const char *txt = JSON_NODE_HOLDS_VALUE (cell) ? json_node_get_string (cell) : "";
+        GtkWidget *lbl = gtk_label_new (txt != NULL ? txt : "");
+        gtk_label_set_xalign (GTK_LABEL (lbl), 0.0f);
+        gtk_label_set_wrap (GTK_LABEL (lbl), TRUE);
+        gtk_grid_attach (GTK_GRID (grid), lbl, (int) c, row_idx, 1, 1);
+      }
+      row_idx++;
+    }
+  }
+  gtk_box_append (GTK_BOX (body), grid);
+}
+
+static void
+append_ui_block_callout (GtkWidget *body, JsonObject *blk)
+{
+  const char *text = ha_dashboard_string (blk, "text");
+  const char *tone = ha_dashboard_string (blk, "tone");
+  GtkWidget *box;
+  GtkWidget *lbl;
+
+  if (text == NULL || *text == '\0')
+    return;
+  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+  gtk_widget_add_css_class (box, "hv-device-hero");
+  if (tone != NULL && *tone != '\0') {
+    GtkWidget *badge = gtk_label_new (tone);
+    gtk_widget_add_css_class (badge, "hv-device-kind-pill");
+    gtk_widget_set_valign (badge, GTK_ALIGN_START);
+    gtk_box_append (GTK_BOX (box), badge);
+  }
+  lbl = gtk_label_new (text);
+  gtk_label_set_xalign (GTK_LABEL (lbl), 0.0f);
+  gtk_label_set_wrap (GTK_LABEL (lbl), TRUE);
+  gtk_widget_set_hexpand (lbl, TRUE);
+  gtk_box_append (GTK_BOX (box), lbl);
+  gtk_box_append (GTK_BOX (body), box);
+}
+
+void
+ha_layer_overlay_dismiss_ui_card (HaLayerOverlay *overlay)
+{
+  if (overlay == NULL)
+    return;
+  g_clear_handle_id (&overlay->ui_card_ttl_id, g_source_remove);
+  overlay->ui_card_pinned = FALSE;
+  if (overlay->ui_card_pin_btn != NULL)
+    gtk_toggle_button_set_active (overlay->ui_card_pin_btn, FALSE);
+  if (overlay->mode == HA_OVERLAY_MODE_UI_CARD)
+    ha_layer_overlay_hide (overlay);
+}
+
+void
+ha_layer_overlay_show_ui_card (HaLayerOverlay *overlay, const char *card_json)
+{
+  g_autoptr (JsonParser) parser = NULL;
+  g_autoptr (GError) error = NULL;
+  JsonNode *root_node;
+  JsonObject *root;
+  const char *card_id;
+  const char *title;
+  const char *subtitle;
+  gboolean pin;
+  gboolean same_card = FALSE;
+  gint64 ttl_s = 30;
+  JsonArray *blocks;
+  JsonArray *actions;
+  GtkWidget *child;
+
+  g_return_if_fail (overlay != NULL);
+  if (card_json == NULL || *card_json == '\0')
+    return;
+
+  parser = json_parser_new ();
+  if (!json_parser_load_from_data (parser, card_json, -1, &error)) {
+    g_warning ("ha-shell invalid ui_card JSON: %s", error != NULL ? error->message : "parse_error");
+    return;
+  }
+  root_node = json_parser_get_root (parser);
+  if (root_node == NULL || !JSON_NODE_HOLDS_OBJECT (root_node))
+    return;
+  root = json_node_get_object (root_node);
+
+  if (ha_dashboard_bool (root, "dismiss")) {
+    ha_layer_overlay_dismiss_ui_card (overlay);
+    return;
+  }
+
+  card_id = ha_dashboard_string (root, "card_id");
+  same_card = (overlay->mode == HA_OVERLAY_MODE_UI_CARD &&
+               card_id != NULL && *card_id != '\0' &&
+               g_strcmp0 (overlay->active_ui_card_id, card_id) == 0);
+  g_free (overlay->active_ui_card_id);
+  overlay->active_ui_card_id = (card_id != NULL && *card_id != '\0') ? g_strdup (card_id) : NULL;
+
+  title = ha_dashboard_string (root, "title");
+  subtitle = ha_dashboard_string (root, "subtitle");
+  pin = ha_dashboard_bool (root, "pin");
+  if (json_object_has_member (root, "ttl_s")) {
+    ttl_s = json_object_get_int_member (root, "ttl_s");
+    ttl_s = CLAMP (ttl_s, 5, 600);
+  }
+  overlay->ui_card_ttl_s = (guint) ttl_s;
+  overlay->ui_card_pinned = pin;
+  if (overlay->ui_card_pin_btn != NULL)
+    gtk_toggle_button_set_active (overlay->ui_card_pin_btn, pin);
+
+  if (overlay->ui_card_title != NULL)
+    gtk_label_set_text (overlay->ui_card_title, (title != NULL && *title != '\0') ? title : "智能卡片");
+  if (overlay->ui_card_subtitle != NULL) {
+    gboolean has_sub = (subtitle != NULL && *subtitle != '\0');
+    gtk_label_set_text (overlay->ui_card_subtitle, has_sub ? subtitle : "");
+    gtk_widget_set_visible (GTK_WIDGET (overlay->ui_card_subtitle), has_sub);
+  }
+
+  if (overlay->ui_card_body != NULL) {
+    while ((child = gtk_widget_get_first_child (overlay->ui_card_body)) != NULL)
+      gtk_box_remove (GTK_BOX (overlay->ui_card_body), child);
+
+    blocks = ha_dashboard_array (root, "blocks");
+    if (blocks != NULL) {
+      guint n = json_array_get_length (blocks);
+      for (guint i = 0; i < n && i < 8; i++) {
+        JsonNode *bnode = json_array_get_element (blocks, i);
+        JsonObject *blk = JSON_NODE_HOLDS_OBJECT (bnode) ? json_node_get_object (bnode) : NULL;
+        const char *btype;
+        if (blk == NULL)
+          continue;
+        btype = ha_dashboard_string (blk, "type");
+        if (g_strcmp0 (btype, "stat_row") == 0)
+          append_ui_block_stat_row (overlay->ui_card_body, blk);
+        else if (g_strcmp0 (btype, "checklist") == 0)
+          append_ui_block_checklist (overlay, overlay->ui_card_body, blk);
+        else if (g_strcmp0 (btype, "keyvalue") == 0)
+          append_ui_block_keyvalue (overlay->ui_card_body, blk);
+        else if (g_strcmp0 (btype, "timeline") == 0)
+          append_ui_block_timeline (overlay->ui_card_body, blk);
+        else if (g_strcmp0 (btype, "table") == 0)
+          append_ui_block_table (overlay->ui_card_body, blk);
+        else if (g_strcmp0 (btype, "callout") == 0)
+          append_ui_block_callout (overlay->ui_card_body, blk);
+      }
+    }
+  }
+
+  if (overlay->ui_card_actions != NULL) {
+    guint act_count = 0;
+    while ((child = gtk_widget_get_first_child (overlay->ui_card_actions)) != NULL)
+      gtk_box_remove (GTK_BOX (overlay->ui_card_actions), child);
+
+    actions = ha_dashboard_array (root, "actions");
+    if (actions != NULL) {
+      guint n = json_array_get_length (actions);
+      for (guint i = 0; i < n && i < 4; i++) {
+        JsonNode *anode = json_array_get_element (actions, i);
+        JsonObject *act = JSON_NODE_HOLDS_OBJECT (anode) ? json_node_get_object (anode) : NULL;
+        const char *lbl;
+        JsonObject *act_inner;
+        char *payload;
+        GtkWidget *btn;
+
+        if (act == NULL)
+          continue;
+        lbl = ha_dashboard_string (act, "label");
+        act_inner = ha_dashboard_object (act, "action");
+        if (lbl == NULL || *lbl == '\0')
+          continue;
+        payload = act_inner != NULL ? normalize_ui_card_action_json (act_inner) : NULL;
+        btn = gtk_button_new_with_label (lbl);
+        gtk_widget_add_css_class (btn, "ha-device-sheet-btn");
+        if (payload != NULL)
+          g_object_set_data_full (G_OBJECT (btn), "ha-ui-card-action", payload, g_free);
+        g_signal_connect (btn, "clicked", G_CALLBACK (on_ui_card_action_clicked), overlay);
+        gtk_box_append (GTK_BOX (overlay->ui_card_actions), btn);
+        act_count++;
+      }
+    }
+    gtk_widget_set_visible (overlay->ui_card_actions, act_count > 0);
+  }
+
+  if (!same_card)
+    ha_layer_overlay_show_mode (overlay, HA_OVERLAY_MODE_UI_CARD);
+  sync_ui_card_voice_bar (overlay);
+  if (!same_card || overlay->ui_card_ttl_id == 0)
+    arm_ui_card_ttl (overlay);
+}
+
 void
 ha_layer_overlay_hide (HaLayerOverlay *overlay)
 {
@@ -3717,6 +5151,8 @@ ha_layer_overlay_hide (HaLayerOverlay *overlay)
     sheet->dismissing = FALSE;
     sheet->offset_y = 0.0;
   }
+  if (overlay->voice_metro_stage != NULL)
+    metro_voice_stage_stop (HA_METRO_VOICE_STAGE (overlay->voice_metro_stage), FALSE);
   if (overlay->standby_root != NULL) {
     HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
     standby_veil_stop (veil, FALSE);
@@ -3730,7 +5166,9 @@ ha_layer_overlay_hide (HaLayerOverlay *overlay)
   overlay->voice_saw_non_idle = FALSE;
   g_clear_handle_id (&overlay->voice_auto_hide_id, g_source_remove);
   g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
+  g_clear_handle_id (&overlay->ui_card_ttl_id, g_source_remove);
   g_clear_pointer (&overlay->active_device_id, g_free);
+  g_clear_pointer (&overlay->active_ui_card_id, g_free);
   sync_voice_timer (overlay);
   if (overlay->windowed)
     gtk_widget_set_visible (overlay->backdrop, FALSE);
@@ -3951,6 +5389,8 @@ ha_layer_overlay_show_standby_animated (HaLayerOverlay *overlay)
   sheet = overlay->sheet_holder != NULL ? HA_OVERLAY_SHEET (overlay->sheet_holder) : NULL;
   if (sheet != NULL)
     overlay_sheet_stop (sheet);
+  if (overlay->voice_metro_stage != NULL)
+    metro_voice_stage_stop (HA_METRO_VOICE_STAGE (overlay->voice_metro_stage), FALSE);
 
   veil = overlay->standby_root != NULL ? HA_STANDBY_VEIL (overlay->standby_root) : NULL;
   overlay->mode = HA_OVERLAY_MODE_STANDBY;
@@ -4006,6 +5446,15 @@ ha_layer_overlay_dismiss_standby_animated (HaLayerOverlay *overlay)
 }
 
 void
+ha_layer_overlay_dismiss_voice_animated (HaLayerOverlay *overlay)
+{
+  g_return_if_fail (overlay != NULL);
+  if (overlay->mode != HA_OVERLAY_MODE_VOICE)
+    return;
+  on_metro_voice_close_clicked (NULL, overlay);
+}
+
+void
 ha_layer_overlay_set_presence_zone (HaLayerOverlay *overlay, HaPresenceZone zone)
 {
   HaStandbyVeil *veil;
@@ -4032,6 +5481,8 @@ ha_layer_overlay_set_reduced_motion (HaLayerOverlay *overlay, gboolean reduced_m
   g_return_if_fail (overlay != NULL);
   overlay->reduced_motion = !!reduced_motion;
   sync_voice_timer (overlay);
+  if (overlay->reduced_motion && overlay->voice_metro_stage != NULL)
+    metro_voice_stage_stop (HA_METRO_VOICE_STAGE (overlay->voice_metro_stage), FALSE);
   if (overlay->standby_root != NULL) {
     HaStandbyVeil *veil = HA_STANDBY_VEIL (overlay->standby_root);
     ha_presence_veil_set_reduced_motion (&veil->state, overlay->reduced_motion);
@@ -4094,12 +5545,16 @@ ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
   if (g_strcmp0 (gtk_label_get_text (overlay->voice_detail), target_detail) != 0)
     gtk_label_set_text (overlay->voice_detail, target_detail);
 
+  if (!active && profile == HA_VOICE_MOTION_IDLE)
+    overlay->voice_ui_synced = FALSE;
   sync_voice_phase_ui (overlay);
+  overlay->ui_card_voice_active = (active && profile != HA_VOICE_MOTION_IDLE);
+  sync_ui_card_voice_bar (overlay);
 
   if (active && profile != HA_VOICE_MOTION_IDLE) {
     overlay->voice_saw_non_idle = TRUE;
     g_clear_handle_id (&overlay->voice_auto_hide_id, g_source_remove);
-  g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
+    g_clear_handle_id (&overlay->voice_expiry_id, g_source_remove);
   }
 
   if (active && (overlay->mode == HA_OVERLAY_MODE_NONE || overlay->mode == HA_OVERLAY_MODE_STANDBY)) {
@@ -4117,8 +5572,12 @@ ha_layer_overlay_update_voice (HaLayerOverlay       *overlay,
         overlay->voice_auto_hide_id == 0)
       overlay->voice_auto_hide_id = g_timeout_add (2600, on_voice_auto_hide, overlay);
     sync_voice_timer (overlay);
-    if (overlay->mode == HA_OVERLAY_MODE_VOICE && (profile_changed || overlay->voice_redraw_id == 0))
-      gtk_widget_queue_draw (GTK_WIDGET (overlay->voice_canvas));
+    if (overlay->mode == HA_OVERLAY_MODE_VOICE && (profile_changed || overlay->voice_redraw_id == 0)) {
+      if (overlay->voice_canvas != NULL)
+        gtk_widget_queue_draw (GTK_WIDGET (overlay->voice_canvas));
+      if (overlay->voice_progress_bar != NULL)
+        gtk_widget_queue_draw (GTK_WIDGET (overlay->voice_progress_bar));
+    }
   }
 }
 
@@ -4189,6 +5648,7 @@ ha_layer_overlay_set_voice_turn_content (HaLayerOverlay *overlay,
       if (g_strcmp0 (gtk_label_get_text (overlay->voice_phase_label), done_lbl) != 0)
         gtk_label_set_text (overlay->voice_phase_label, done_lbl);
     }
+    sync_ui_card_voice_bar (overlay);
     return;
   }
 
@@ -4211,6 +5671,7 @@ ha_layer_overlay_set_voice_turn_content (HaLayerOverlay *overlay,
     if (semantic_lbl != NULL && g_strcmp0 (gtk_label_get_text (overlay->voice_phase_label), semantic_lbl) != 0)
       gtk_label_set_text (overlay->voice_phase_label, semantic_lbl);
   }
+  sync_ui_card_voice_bar (overlay);
 }
 
 void

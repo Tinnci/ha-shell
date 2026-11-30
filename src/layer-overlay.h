@@ -21,6 +21,7 @@ typedef enum {
   HA_OVERLAY_MODE_DEVICE,
   HA_OVERLAY_MODE_LAYOUT_PICKER,
   HA_OVERLAY_MODE_DRAWER,
+  HA_OVERLAY_MODE_UI_CARD,
 } HaOverlayMode;
 
 typedef struct _HaLayerOverlay HaLayerOverlay;
@@ -46,6 +47,8 @@ const char *ha_layer_overlay_get_drawer_tab (const HaLayerOverlay *overlay);
 void ha_layer_overlay_show_settings_page (HaLayerOverlay *overlay, const char *page_name);
 void ha_layer_overlay_show_device_card (HaLayerOverlay *overlay, JsonObject *card);
 void ha_layer_overlay_refresh_device_card (HaLayerOverlay *overlay, JsonObject *card);
+void ha_layer_overlay_show_ui_card (HaLayerOverlay *overlay, const char *card_json);
+void ha_layer_overlay_dismiss_ui_card (HaLayerOverlay *overlay);
 void ha_layer_overlay_update_dashboard (HaLayerOverlay *overlay, JsonObject *root);
 const char *ha_layer_overlay_get_active_device_id (const HaLayerOverlay *overlay);
 void ha_layer_overlay_hide (HaLayerOverlay *overlay);
@@ -67,6 +70,7 @@ gboolean ha_layer_overlay_get_standby_bedside (const HaLayerOverlay *overlay);
 
 void ha_layer_overlay_show_standby_animated (HaLayerOverlay *overlay);
 void ha_layer_overlay_dismiss_standby_animated (HaLayerOverlay *overlay);
+void ha_layer_overlay_dismiss_voice_animated (HaLayerOverlay *overlay);
 void ha_layer_overlay_set_presence_zone (HaLayerOverlay *overlay, HaPresenceZone zone);
 void ha_layer_overlay_set_reduced_motion (HaLayerOverlay *overlay, gboolean reduced_motion);
 void ha_layer_overlay_set_motion_callback (HaLayerOverlay *overlay,

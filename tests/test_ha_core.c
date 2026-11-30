@@ -183,6 +183,28 @@ test_voice_motion_cairo (void)
     cairo_destroy (cr);
     cairo_surface_destroy (surface);
   }
+
+  for (guint i = 0; i < G_N_ELEMENTS (PROFILES); i++) {
+    cairo_surface_t *dots_surface = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 640, 6);
+    cairo_t *dots_cr = cairo_create (dots_surface);
+    const unsigned char *dots_data;
+    int dots_non_zero = 0;
+
+    ha_voice_motion_render_metro_dots (dots_cr, 640, 6, PROFILES[i], 1000000 + (gint64) i * 250000);
+    g_assert_cmpint (cairo_status (dots_cr), ==, CAIRO_STATUS_SUCCESS);
+    cairo_surface_flush (dots_surface);
+    dots_data = cairo_image_surface_get_data (dots_surface);
+    for (int p = 0; p < 640 * 6 * 4; p += 4) {
+      if (dots_data[p + 3] > 0) {
+        dots_non_zero++;
+        break;
+      }
+    }
+    g_assert_cmpint (dots_non_zero, >, 0);
+
+    cairo_destroy (dots_cr);
+    cairo_surface_destroy (dots_surface);
+  }
 }
 
 static void
@@ -347,7 +369,9 @@ typedef struct {
   int status_hits;
   int delta_hits;
   int dashboard_hits;
+  int ui_card_hits;
   char *last_delta_json;
+  char *last_ui_card_json;
 } SseTestState;
 
 static void
@@ -373,6 +397,15 @@ on_test_sse_dashboard (gpointer user_data)
   st->dashboard_hits++;
 }
 
+static void
+on_test_sse_ui_card (const char *card_json, gpointer user_data)
+{
+  SseTestState *st = user_data;
+  st->ui_card_hits++;
+  g_free (st->last_ui_card_json);
+  st->last_ui_card_json = g_strdup (card_json);
+}
+
 static gboolean
 on_test_uds_incoming (GSocketService    *service,
                       GSocketConnection *conn,
@@ -389,7 +422,9 @@ on_test_uds_incoming (GSocketService    *service,
     "event: voice_delta\n"
     "data: {\"seq\":2,\"voice_activity\":{\"phase\":\"stt\",\"status\":\"ok\",\"summary\":\"打开灯\",\"transcript\":\"打开灯\",\"expires_ms\":9999999999999}}\n\n"
     "event: dashboard\n"
-    "data: {\"seq\":3,\"source\":\"dashboard\"}\n\n";
+    "data: {\"seq\":3,\"source\":\"dashboard\"}\n\n"
+    "event: ui_card\n"
+    "data: {\"seq\":4,\"title\":\"购物清单\",\"blocks\":[{\"type\":\"callout\",\"text\":\"测试卡片\"}]}\n\n";
   (void) service;
   (void) source_object;
   (void) user_data;
@@ -477,9 +512,10 @@ test_voice_delta_and_uds_sse (void)
   src = ha_status_source_new (on_test_sse_status, &st);
   ha_status_source_set_voice_delta_callback (src, on_test_sse_delta, &st);
   ha_status_source_set_dashboard_callback (src, on_test_sse_dashboard, &st);
+  ha_status_source_set_ui_card_callback (src, on_test_sse_ui_card, &st);
 
   gint64 deadline = g_get_monotonic_time () + 1500 * 1000;
-  while ((st.status_hits == 0 || st.delta_hits == 0 || st.dashboard_hits == 0) &&
+  while ((st.status_hits == 0 || st.delta_hits == 0 || st.dashboard_hits == 0 || st.ui_card_hits == 0) &&
          g_get_monotonic_time () < deadline) {
     while (g_main_context_pending (NULL))
       g_main_context_iteration (NULL, FALSE);
@@ -488,14 +524,18 @@ test_voice_delta_and_uds_sse (void)
   g_assert_cmpint (st.status_hits, >=, 1);
   g_assert_cmpint (st.delta_hits, >=, 1);
   g_assert_cmpint (st.dashboard_hits, >=, 1);
+  g_assert_cmpint (st.ui_card_hits, >=, 1);
   g_assert_nonnull (st.last_delta_json);
   g_assert_nonnull (strstr (st.last_delta_json, "\"打开灯\""));
+  g_assert_nonnull (st.last_ui_card_json);
+  g_assert_nonnull (strstr (st.last_ui_card_json, "\"购物清单\""));
 
   ha_status_source_free (src);
   g_socket_service_stop (svc);
   g_unsetenv ("KUKUI_AGENT_SOCKET");
   g_unsetenv ("KUKUI_STATUS_MODEL_FILE");
   g_free (st.last_delta_json);
+  g_free (st.last_ui_card_json);
   g_unlink (sock_path);
   g_unlink (json_path);
   g_rmdir (tmp_root);
