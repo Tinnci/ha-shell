@@ -45,5 +45,6 @@ void ha_motion_stage_invalidate_all (HaMotionStage *stage);
 void ha_motion_stage_set_edit_mode (HaMotionStage *stage, gboolean edit_mode);
 gboolean ha_motion_stage_get_edit_mode (const HaMotionStage *stage);
 void ha_motion_stage_set_holding (HaMotionStage *stage, gboolean holding);
+void ha_motion_stage_set_animation_speed (HaMotionStage *stage, double speed);
 
 G_END_DECLS

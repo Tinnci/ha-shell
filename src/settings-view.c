@@ -6,6 +6,8 @@
 #include "ha-i18n.h"
 #include "ha-type-scale.h"
 
+#include <math.h>
+
 struct _HaSettingsView {
   GtkWidget *root;
   GtkListBox *sidebar;
@@ -22,6 +24,8 @@ struct _HaSettingsView {
   AdwSwitchRow *bedside_dim_row;
   AdwSwitchRow *high_contrast_row;
   AdwSwitchRow *reduced_motion_row;
+  GtkScale *anim_speed_scale;
+  GtkLabel *anim_speed_val;
   GtkDropDown *bento_layout_dropdown;
   GtkDropDown *standby_dropdown;
   GtkDropDown *standby_timeout_dropdown;
@@ -196,6 +200,23 @@ on_reduced_motion_toggled (GObject *obj, GParamSpec *pspec, HaSettingsView *s)
   if (s->syncing || s->wallpaper == NULL)
     return;
   ha_wallpaper_set_reduced_motion (s->wallpaper, adw_switch_row_get_active (ADW_SWITCH_ROW (obj)));
+  ha_wallpaper_save_prefs (s->wallpaper);
+}
+
+static void
+on_anim_speed_changed (GtkRange *range, HaSettingsView *s)
+{
+  double v;
+  double snapped;
+  g_autofree char *txt = NULL;
+
+  v = gtk_range_get_value (range);
+  snapped = CLAMP (round (v * 20.0) / 20.0, 0.25, 2.50);
+  txt = g_strdup_printf ("%.2f×", snapped);
+  set_settings_metric_label (s->anim_speed_val, txt);
+  if (s->syncing || s->wallpaper == NULL)
+    return;
+  ha_wallpaper_set_animation_speed (s->wallpaper, snapped);
   ha_wallpaper_save_prefs (s->wallpaper);
 }
 
@@ -434,9 +455,16 @@ static void
 on_wp_changed (HaWallpaper *wp, gpointer user_data)
 {
   HaSettingsView *s = user_data;
-  if (wp != NULL && s->bento_layout_dropdown != NULL && !s->syncing) {
+  if (wp != NULL && !s->syncing) {
     s->syncing = TRUE;
-    gtk_drop_down_set_selected (s->bento_layout_dropdown, (guint) ha_wallpaper_get_bento_layout (wp));
+    if (s->bento_layout_dropdown != NULL)
+      gtk_drop_down_set_selected (s->bento_layout_dropdown, (guint) ha_wallpaper_get_bento_layout (wp));
+    if (s->anim_speed_scale != NULL) {
+      double spd = ha_wallpaper_get_animation_speed (wp);
+      g_autofree char *txt = g_strdup_printf ("%.2f×", spd);
+      gtk_range_set_value (GTK_RANGE (s->anim_speed_scale), spd);
+      set_settings_metric_label (s->anim_speed_val, txt);
+    }
     s->syncing = FALSE;
   }
   if (GTK_IS_WIDGET (s->mini_preview))
@@ -607,6 +635,30 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_action_row_set_subtitle (ADW_ACTION_ROW (s->reduced_motion_row), zh ? "接近唤醒与待机切换改用简洁柔和淡入淡出" : "Use minimal opacity cross-fades for presence transitions");
     g_signal_connect (s->reduced_motion_row, "notify::active", G_CALLBACK (on_reduced_motion_toggled), s);
     adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), GTK_WIDGET (s->reduced_motion_row));
+
+    {
+      GtkWidget *r_speed = adw_action_row_new ();
+      GtkWidget *spd_box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 10);
+      s->anim_speed_scale = GTK_SCALE (gtk_scale_new_with_range (GTK_ORIENTATION_HORIZONTAL, 0.25, 2.50, 0.05));
+      gtk_widget_set_size_request (GTK_WIDGET (s->anim_speed_scale), 200, -1);
+      gtk_widget_add_css_class (GTK_WIDGET (s->anim_speed_scale), "hv-cc-slider");
+      gtk_scale_add_mark (s->anim_speed_scale, 0.50, GTK_POS_BOTTOM, NULL);
+      gtk_scale_add_mark (s->anim_speed_scale, 1.00, GTK_POS_BOTTOM, NULL);
+      gtk_scale_add_mark (s->anim_speed_scale, 1.50, GTK_POS_BOTTOM, NULL);
+      gtk_scale_add_mark (s->anim_speed_scale, 2.00, GTK_POS_BOTTOM, NULL);
+      s->anim_speed_val = GTK_LABEL (gtk_label_new ("1.00×"));
+      gtk_widget_add_css_class (GTK_WIDGET (s->anim_speed_val), "hv-cc-bright-val");
+      set_settings_metric_label (s->anim_speed_val, "1.00×");
+      g_signal_connect (s->anim_speed_scale, "value-changed", G_CALLBACK (on_anim_speed_changed), s);
+      gtk_box_append (GTK_BOX (spd_box), GTK_WIDGET (s->anim_speed_scale));
+      gtk_box_append (GTK_BOX (spd_box), GTK_WIDGET (s->anim_speed_val));
+      adw_preferences_row_set_title (ADW_PREFERENCES_ROW (r_speed), zh ? "动画速度" : "Animation Speed");
+      adw_action_row_set_subtitle (ADW_ACTION_ROW (r_speed),
+                                   zh ? "调节语音界面、卡片切换与待机动画速度 (0.25×–2.50×)"
+                                      : "Adjust speed for voice UI, card transitions, and standby motion (0.25×–2.50×)");
+      adw_action_row_add_suffix (ADW_ACTION_ROW (r_speed), spd_box);
+      adw_preferences_group_add (ADW_PREFERENCES_GROUP (grp), r_speed);
+    }
 
     const char *bento_styles[] = {
       zh ? "居家模块 (默认)" : "Home Modular",
@@ -812,6 +864,12 @@ ha_settings_view_new (HaWallpaper          *wallpaper,
     adw_switch_row_set_active (s->bedside_dim_row, ha_wallpaper_get_bedside_night_dim (s->wallpaper));
     adw_switch_row_set_active (s->high_contrast_row, ha_wallpaper_get_high_contrast_care (s->wallpaper));
     adw_switch_row_set_active (s->reduced_motion_row, ha_wallpaper_get_reduced_motion (s->wallpaper));
+    if (s->anim_speed_scale != NULL) {
+      double spd = ha_wallpaper_get_animation_speed (s->wallpaper);
+      g_autofree char *txt = g_strdup_printf ("%.2f×", spd);
+      gtk_range_set_value (GTK_RANGE (s->anim_speed_scale), spd);
+      set_settings_metric_label (s->anim_speed_val, txt);
+    }
     gtk_drop_down_set_selected (s->bento_layout_dropdown, (guint) ha_wallpaper_get_bento_layout (s->wallpaper));
     gtk_drop_down_set_selected (s->standby_dropdown, (guint) ha_wallpaper_get_standby_style (s->wallpaper));
     gtk_drop_down_set_selected (s->standby_timeout_dropdown,

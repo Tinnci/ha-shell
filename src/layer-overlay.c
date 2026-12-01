@@ -16,6 +16,44 @@
 #include <string.h>
 
 /* GPU-Transformed Vertical Spring Sheet Wrapper */
+static double overlay_animation_speed (const HaLayerOverlay *overlay);
+
+static gboolean
+step_spring_scaled (HaSpringState *s, double dt, double speed)
+{
+  double rem = CLAMP (dt, 0.0, 0.1) * CLAMP (speed, 0.25, 2.50);
+  gboolean running = TRUE;
+
+  if (rem <= 0.0)
+    return ha_spring_step (s, 0.0);
+  while (rem > 0.0) {
+    double chunk = rem > 0.05 ? 0.05 : rem;
+    running = ha_spring_step (s, chunk);
+    rem -= chunk;
+    if (!running)
+      break;
+  }
+  return running;
+}
+
+static gboolean
+step_presence_veil_scaled (HaPresenceVeilState *s, double dt, double speed)
+{
+  double rem = CLAMP (dt, 0.0, 0.1) * CLAMP (speed, 0.25, 2.50);
+  gboolean running = TRUE;
+
+  if (rem <= 0.0)
+    return ha_presence_veil_step (s, 0.0);
+  while (rem > 0.0) {
+    double chunk = rem > 0.05 ? 0.05 : rem;
+    running = ha_presence_veil_step (s, chunk);
+    rem -= chunk;
+    if (!running)
+      break;
+  }
+  return running;
+}
+
 #define HA_TYPE_OVERLAY_SHEET (ha_overlay_sheet_get_type ())
 G_DECLARE_FINAL_TYPE (HaOverlaySheet, ha_overlay_sheet, HA, OVERLAY_SHEET, GtkWidget)
 
@@ -60,7 +98,7 @@ on_overlay_sheet_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer user_da
     : (1.0 / 60.0);
   self->last_tick_us = now_us;
 
-  running = ha_spring_step (&self->spring, dt);
+  running = step_spring_scaled (&self->spring, dt, overlay_animation_speed (self->owner));
   self->offset_y = self->spring.value;
   gtk_widget_queue_draw (GTK_WIDGET (self));
 
@@ -203,6 +241,7 @@ struct _HaMetroVoiceStage {
   HaLayerOverlay *owner;
   guint tick_id;
   gint64 anim_start_us;
+  double anim_elapsed_us;
   gint64 last_tick_us;
   double last_paint_ms;
   int anim_kind;
@@ -325,6 +364,7 @@ metro_voice_stage_stop (HaMetroVoiceStage *self, gboolean flush_perf)
     metro_voice_stage_flush_perf (self, completed_kind);
   metro_voice_stage_report_motion (self, FALSE);
   self->anim_start_us = 0;
+  self->anim_elapsed_us = 0.0;
   self->last_tick_us = 0;
   self->last_paint_ms = 0.0;
   self->anim_kind = METRO_ANIM_NONE;
@@ -350,8 +390,11 @@ on_metro_voice_stage_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer use
   if (self->anim_start_us == 0)
     self->anim_start_us = now_us;
 
-  if (self->last_tick_us > 0)
+  if (self->last_tick_us > 0) {
     interval_ms = (double) (now_us - self->last_tick_us) / 1000.0;
+    if (interval_ms > 0.0)
+      self->anim_elapsed_us += MIN (interval_ms, 100.0) * 1000.0 * overlay_animation_speed (self->owner);
+  }
   self->last_tick_us = now_us;
 
   if (self->anim_kind == METRO_ANIM_ENTER_TURNSTILE)
@@ -361,7 +404,7 @@ on_metro_voice_stage_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer use
   else
     dur_us = 460000.0;
 
-  u = CLAMP ((double) (now_us - self->anim_start_us) / dur_us, 0.0, 1.0);
+  u = CLAMP (self->anim_elapsed_us / dur_us, 0.0, 1.0);
   self->progress = u;
 
   if (interval_ms > 0.0) {
@@ -380,6 +423,7 @@ on_metro_voice_stage_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer use
   dismiss = self->dismissing;
   self->tick_id = 0;
   self->anim_start_us = 0;
+  self->anim_elapsed_us = 0.0;
   self->last_tick_us = 0;
   self->anim_kind = METRO_ANIM_NONE;
   self->progress = 1.0;
@@ -415,6 +459,7 @@ metro_voice_stage_start (HaMetroVoiceStage *self, int kind, gboolean reduced_mot
   self->anim_kind = kind;
   self->progress = 0.0;
   self->anim_start_us = 0;
+  self->anim_elapsed_us = 0.0;
   self->dismissing = (kind == METRO_ANIM_EXIT_TURNSTILE);
   metro_voice_stage_report_motion (self, TRUE);
   gtk_widget_queue_draw (GTK_WIDGET (self));
@@ -960,6 +1005,7 @@ struct _HaLayerOverlay {
   GtkLabel *standby_hint;
   gboolean standby_bedside;
   gboolean reduced_motion;
+  double animation_speed;
   HaPresenceZone presence_zone;
 
   /* Style menu (Bento grid layout picker) */
@@ -982,6 +1028,7 @@ struct _HaLayerOverlay {
   guint voice_redraw_id;
   gint64 voice_last_tick_us;
   gint64 voice_frame_us;
+  double voice_anim_s;
   double voice_last_paint_ms;
   HaVeilPerfRing voice_loop_perf;
   guint64 voice_loop_last_flush_frames;
@@ -992,6 +1039,12 @@ struct _HaLayerOverlay {
   gboolean updating_slider;
   gboolean windowed;
 };
+
+static double
+overlay_animation_speed (const HaLayerOverlay *overlay)
+{
+  return overlay != NULL ? CLAMP (overlay->animation_speed, 0.25, 2.50) : 1.0;
+}
 
 static void
 metro_voice_stage_report_motion (HaMetroVoiceStage *self, gboolean active)
@@ -1061,8 +1114,11 @@ on_voice_draw (GtkDrawingArea *area,
   HaLayerOverlay *overlay = user_data;
   gint64 t0 = g_get_monotonic_time ();
   gint64 frame_t = overlay->voice_frame_us > 0 ? overlay->voice_frame_us : t0;
+  double anim_s = overlay->voice_anim_s > 0.0
+    ? overlay->voice_anim_s
+    : ((double) MAX (0, frame_t) / 1000000.0);
   (void) area;
-  ha_voice_motion_render (cr, width, height, overlay->voice_profile, frame_t);
+  ha_voice_motion_render_scaled (cr, width, height, overlay->voice_profile, frame_t, anim_s);
   overlay->voice_last_paint_ms += (double) (g_get_monotonic_time () - t0) / 1000.0;
 }
 
@@ -1076,8 +1132,11 @@ on_voice_progress_draw (GtkDrawingArea *area,
   HaLayerOverlay *overlay = user_data;
   gint64 t0 = g_get_monotonic_time ();
   gint64 frame_t = overlay->voice_frame_us > 0 ? overlay->voice_frame_us : t0;
+  double anim_s = overlay->voice_anim_s > 0.0
+    ? overlay->voice_anim_s
+    : ((double) MAX (0, frame_t) / 1000000.0);
   (void) area;
-  ha_voice_motion_render_metro_dots (cr, width, height, overlay->voice_profile, frame_t);
+  ha_voice_motion_render_metro_dots_scaled (cr, width, height, overlay->voice_profile, frame_t, anim_s);
   overlay->voice_last_paint_ms += (double) (g_get_monotonic_time () - t0) / 1000.0;
 }
 
@@ -1109,6 +1168,12 @@ on_voice_tick (GtkWidget     *widget,
                               interval_ms,
                               overlay->voice_last_paint_ms,
                               -1.0);
+    if (interval_ms > 0.0) {
+      double dt_s = MIN (interval_ms / 1000.0, 0.1);
+      overlay->voice_anim_s += dt_s * overlay_animation_speed (overlay);
+    }
+  } else if (overlay->voice_anim_s <= 0.0) {
+    overlay->voice_anim_s = (double) MAX (0, now_us) / 1000000.0;
   }
   overlay->voice_last_paint_ms = 0.0;
   overlay->voice_last_tick_us = now_us;
@@ -1137,6 +1202,8 @@ sync_voice_timer (HaLayerOverlay *overlay)
       ha_veil_perf_ring_reset (&overlay->voice_loop_perf);
       overlay->voice_last_tick_us = 0;
       overlay->voice_frame_us = g_get_monotonic_time ();
+      if (overlay->voice_anim_s <= 0.0)
+        overlay->voice_anim_s = (double) MAX (0, overlay->voice_frame_us) / 1000000.0;
       overlay->voice_last_paint_ms = 0.0;
       overlay->voice_loop_last_flush_frames = 0;
       voice_loop_report_motion (overlay, TRUE);
@@ -1213,7 +1280,7 @@ on_standby_veil_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer user_dat
 
   standby_veil_ensure_content_cache (self);
 
-  running = ha_presence_veil_step (&self->state, dt);
+  running = step_presence_veil_scaled (&self->state, dt, overlay_animation_speed (self->owner));
   if (interval_ms > 0.0) {
     double dur_ms = self->anim_start_us > 0
       ? (double) (now_us - self->anim_start_us) / 1000.0
@@ -4034,6 +4101,7 @@ ha_layer_overlay_new (GtkApplication *app,
   overlay->windowed = windowed;
   overlay->cancellable = g_cancellable_new ();
   overlay->voice_profile = HA_VOICE_MOTION_IDLE;
+  overlay->animation_speed = 1.0;
   overlay->drawer_tab_name = g_strdup ("devices");
 
   overlay->window = GTK_WINDOW (gtk_application_window_new (app));
@@ -5488,6 +5556,13 @@ ha_layer_overlay_set_reduced_motion (HaLayerOverlay *overlay, gboolean reduced_m
     ha_presence_veil_set_reduced_motion (&veil->state, overlay->reduced_motion);
     gtk_widget_queue_draw (overlay->standby_root);
   }
+}
+
+void
+ha_layer_overlay_set_animation_speed (HaLayerOverlay *overlay, double speed)
+{
+  g_return_if_fail (overlay != NULL);
+  overlay->animation_speed = isfinite (speed) ? CLAMP (speed, 0.25, 2.50) : 1.0;
 }
 
 void

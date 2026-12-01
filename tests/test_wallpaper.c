@@ -1,6 +1,7 @@
 #include "wallpaper.h"
 
 #include <glib/gstdio.h>
+#include <math.h>
 
 static void
 test_presets_and_blur (void)
@@ -60,6 +61,14 @@ test_prefs_roundtrip (void)
   ha_wallpaper_set_high_contrast_care (a, TRUE);
   g_assert_false (ha_wallpaper_get_reduced_motion (b));
   ha_wallpaper_set_reduced_motion (a, TRUE);
+  g_assert_cmpfloat (ha_wallpaper_get_animation_speed (b), ==, 1.0);
+  ha_wallpaper_set_animation_speed (a, 0.05);
+  g_assert_cmpfloat (ha_wallpaper_get_animation_speed (a), ==, 0.25);
+  ha_wallpaper_set_animation_speed (a, 9.0);
+  g_assert_cmpfloat (ha_wallpaper_get_animation_speed (a), ==, 2.50);
+  ha_wallpaper_set_animation_speed (a, NAN);
+  g_assert_cmpfloat (ha_wallpaper_get_animation_speed (a), ==, 1.0);
+  ha_wallpaper_set_animation_speed (a, 0.65);
   g_assert_true (ha_wallpaper_set_standby_style_id (a, "editorial"));
   g_assert_true (ha_wallpaper_set_standby_style_id (a, "analog-fade"));
   g_assert_cmpint (ha_wallpaper_get_standby_style (a), ==, HA_STANDBY_STYLE_ANALOG_FADE);
@@ -94,6 +103,7 @@ test_prefs_roundtrip (void)
   g_assert_false (ha_wallpaper_get_bedside_night_dim (b));
   g_assert_true (ha_wallpaper_get_high_contrast_care (b));
   g_assert_true (ha_wallpaper_get_reduced_motion (b));
+  g_assert_cmpfloat (fabs (ha_wallpaper_get_animation_speed (b) - 0.65), <, 1e-4);
   g_assert_cmpstr (ha_wallpaper_get_standby_style_id (b), ==, "digital-stacked");
   g_assert_cmpstr (ha_wallpaper_get_bento_layout_id (b), ==, "calendar");
   g_assert_cmpint (ha_wallpaper_get_bento_layout (b), ==, HA_BENTO_LAYOUT_CALENDAR);

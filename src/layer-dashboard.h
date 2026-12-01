@@ -65,6 +65,7 @@ void ha_layer_dashboard_set_model_callback (HaLayerDashboard         *dashboard,
 void ha_layer_dashboard_set_motion_callback (HaLayerDashboard          *dashboard,
                                              HaDashboardMotionCallback  callback,
                                              gpointer                   user_data);
+void ha_layer_dashboard_set_animation_speed (HaLayerDashboard *dashboard, double speed);
 JsonObject *ha_layer_dashboard_get_model_root (HaLayerDashboard *dashboard);
 void ha_layer_dashboard_tick_clock (HaLayerDashboard *dashboard);
 void ha_layer_dashboard_step_face (HaLayerDashboard *dashboard, int dir);

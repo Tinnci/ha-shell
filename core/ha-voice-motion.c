@@ -281,14 +281,17 @@ ha_voice_motion_read_level (const char *path, gint64 now_us)
 }
 
 void
-ha_voice_motion_render_metro_dots (cairo_t              *cr,
-                                   int                   width,
-                                   int                   height,
-                                   HaVoiceMotionProfile  profile,
-                                   gint64                now_us)
+ha_voice_motion_render_metro_dots_scaled (cairo_t              *cr,
+                                          int                   width,
+                                          int                   height,
+                                          HaVoiceMotionProfile  profile,
+                                          gint64                now_us,
+                                          double                anim_time_s)
 {
   VoicePalette pal = palette_for_profile (profile);
-  double t = (double) MAX (0, now_us) / 1000000.0;
+  double t = (isfinite (anim_time_s) && anim_time_s >= 0.0)
+    ? anim_time_s
+    : ((double) MAX (0, now_us) / 1000000.0);
 
   if (cr == NULL || width < 4 || height < 2)
     return;
@@ -626,16 +629,30 @@ render_metro_status_tile (cairo_t              *cr,
 }
 
 void
-ha_voice_motion_render (cairo_t              *cr,
-                        int                   width,
-                        int                   height,
-                        HaVoiceMotionProfile  profile,
-                        gint64                now_us)
+ha_voice_motion_render_metro_dots (cairo_t              *cr,
+                                   int                   width,
+                                   int                   height,
+                                   HaVoiceMotionProfile  profile,
+                                   gint64                now_us)
+{
+  ha_voice_motion_render_metro_dots_scaled (cr, width, height, profile, now_us,
+                                            (double) MAX (0, now_us) / 1000000.0);
+}
+
+void
+ha_voice_motion_render_scaled (cairo_t              *cr,
+                               int                   width,
+                               int                   height,
+                               HaVoiceMotionProfile  profile,
+                               gint64                now_us,
+                               double                anim_time_s)
 {
   double cx = (double) width * 0.5;
   double cy = (double) height * 0.5;
   double side = MIN ((double) width, (double) height) * 0.84;
-  double t = (double) MAX (0, now_us) / 1000000.0;
+  double t = (isfinite (anim_time_s) && anim_time_s >= 0.0)
+    ? anim_time_s
+    : ((double) MAX (0, now_us) / 1000000.0);
   VoicePalette pal = palette_for_profile (profile);
   double level;
 
@@ -665,4 +682,15 @@ ha_voice_motion_render (cairo_t              *cr,
     render_metro_idle (cr, cx, cy, side, &pal);
     break;
   }
+}
+
+void
+ha_voice_motion_render (cairo_t              *cr,
+                        int                   width,
+                        int                   height,
+                        HaVoiceMotionProfile  profile,
+                        gint64                now_us)
+{
+  ha_voice_motion_render_scaled (cr, width, height, profile, now_us,
+                                 (double) MAX (0, now_us) / 1000000.0);
 }

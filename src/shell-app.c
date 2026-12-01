@@ -10,6 +10,8 @@
 #include "ha-status-source.h"
 #include "ha-voice-activity.h"
 #include "layer-dashboard.h"
+
+#include <math.h>
 #include "layer-overlay.h"
 #include "layer-topbar.h"
 #include "perf-monitor.h"
@@ -267,10 +269,15 @@ static void
 on_wallpaper_prefs_changed (HaWallpaper *wp, gpointer user_data)
 {
   HaShellApp *shell = user_data;
+  double speed = ha_wallpaper_get_animation_speed (wp);
   sync_photo_rotate_timer (shell);
   sync_surface_tone (shell);
-  if (shell->overlay != NULL && wp != NULL)
+  if (shell->overlay != NULL && wp != NULL) {
     ha_layer_overlay_set_reduced_motion (shell->overlay, ha_wallpaper_get_reduced_motion (wp));
+    ha_layer_overlay_set_animation_speed (shell->overlay, speed);
+  }
+  if (shell->dashboard != NULL && wp != NULL)
+    ha_layer_dashboard_set_animation_speed (shell->dashboard, speed);
 }
 
 static gboolean
@@ -785,6 +792,73 @@ on_set_log_level_action (GSimpleAction *action,
   }
 }
 
+static gboolean
+parse_animation_speed_arg (const char *raw, double *out_speed)
+{
+  char *end = NULL;
+  double v;
+
+  if (raw == NULL || *raw == '\0' || out_speed == NULL)
+    return FALSE;
+  if (g_strcmp0 (raw, "very-slow") == 0) {
+    *out_speed = 0.40;
+    return TRUE;
+  }
+  if (g_strcmp0 (raw, "slow") == 0) {
+    *out_speed = 0.60;
+    return TRUE;
+  }
+  if (g_strcmp0 (raw, "normal") == 0 || g_strcmp0 (raw, "default") == 0) {
+    *out_speed = 1.00;
+    return TRUE;
+  }
+  if (g_strcmp0 (raw, "fast") == 0) {
+    *out_speed = 1.50;
+    return TRUE;
+  }
+  if (g_strcmp0 (raw, "very-fast") == 0) {
+    *out_speed = 2.00;
+    return TRUE;
+  }
+  v = g_ascii_strtod (raw, &end);
+  if (end == raw || !isfinite (v) || v <= 0.0)
+    return FALSE;
+  while (*end == ' ' || *end == '\t')
+    end++;
+  if (*end == '\0' || g_strcmp0 (end, "x") == 0 || g_strcmp0 (end, "X") == 0 ||
+      g_strcmp0 (end, "×") == 0) {
+    *out_speed = v;
+    return TRUE;
+  }
+  return FALSE;
+}
+
+static void
+on_set_animation_speed_action (GSimpleAction *action,
+                               GVariant      *parameter,
+                               gpointer       user_data)
+{
+  HaShellApp *shell = user_data;
+  const char *raw;
+  double parsed = 1.0;
+  double actual;
+
+  (void) action;
+  if (shell == NULL || shell->wallpaper == NULL || parameter == NULL)
+    return;
+  raw = g_variant_get_string (parameter, NULL);
+  if (!parse_animation_speed_arg (raw, &parsed)) {
+    ha_log_event (G_LOG_LEVEL_WARNING, "ha-shell", "animation_speed_invalid", NULL,
+                  "requested=%s", raw != NULL ? raw : "");
+    return;
+  }
+  ha_wallpaper_set_animation_speed (shell->wallpaper, parsed);
+  actual = ha_wallpaper_get_animation_speed (shell->wallpaper);
+  ha_wallpaper_save_prefs (shell->wallpaper);
+  ha_log_event (G_LOG_LEVEL_INFO, "ha-shell", "animation_speed_changed", NULL,
+                "speed=%.2f raw=%s", actual, raw != NULL ? raw : "");
+}
+
 static void
 on_show_overlay_action (GSimpleAction *action,
                         GVariant      *parameter,
@@ -878,6 +952,11 @@ on_app_activate (GApplication *gapp, gpointer user_data)
     g_signal_connect (log_act, "activate", G_CALLBACK (on_set_log_level_action), shell);
     g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (log_act));
   }
+  {
+    g_autoptr (GSimpleAction) spd_act = g_simple_action_new ("set-animation-speed", G_VARIANT_TYPE_STRING);
+    g_signal_connect (spd_act, "activate", G_CALLBACK (on_set_animation_speed_action), shell);
+    g_action_map_add_action (G_ACTION_MAP (app), G_ACTION (spd_act));
+  }
 
   shell->cancellable = g_cancellable_new ();
   shell->last_activity_us = g_get_monotonic_time ();
@@ -921,6 +1000,10 @@ on_app_activate (GApplication *gapp, gpointer user_data)
   ha_layer_overlay_set_perf_callback (shell->overlay, on_perf_hud_toggled, shell);
   ha_layer_overlay_set_reduced_motion (shell->overlay,
                                        ha_wallpaper_get_reduced_motion (shell->wallpaper));
+  ha_layer_overlay_set_animation_speed (shell->overlay,
+                                        ha_wallpaper_get_animation_speed (shell->wallpaper));
+  ha_layer_dashboard_set_animation_speed (shell->dashboard,
+                                          ha_wallpaper_get_animation_speed (shell->wallpaper));
   ha_layer_overlay_set_motion_callback (shell->overlay, on_dashboard_motion_active, shell);
   on_dashboard_model_changed (ha_layer_dashboard_get_model_root (shell->dashboard), shell);
   sync_surface_tone (shell);

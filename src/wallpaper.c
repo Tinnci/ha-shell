@@ -26,6 +26,7 @@ struct _HaWallpaper {
   gboolean bedside_night_dim;
   gboolean high_contrast_care;
   gboolean reduced_motion;
+  double animation_speed;
   int photo_rotate_s;
   int standby_timeout_s;
   GPtrArray *pinned_apps;
@@ -507,6 +508,7 @@ ha_wallpaper_new (int width, int height)
   wp->bedside_night_dim = TRUE;
   wp->high_contrast_care = FALSE;
   wp->reduced_motion = FALSE;
+  wp->animation_speed = 1.0;
   wp->photo_rotate_s = 300;
   wp->standby_timeout_s = 300;
   wp->pinned_apps = g_ptr_array_new_with_free_func (g_free);
@@ -704,6 +706,34 @@ ha_wallpaper_set_reduced_motion (HaWallpaper *wp, gboolean enabled)
   if (wp->reduced_motion == enabled)
     return;
   wp->reduced_motion = enabled;
+  notify_listeners (wp);
+}
+
+static double
+clamp_animation_speed (double speed)
+{
+  double clamped;
+  if (!isfinite (speed))
+    return 1.0;
+  clamped = CLAMP (speed, 0.25, 2.50);
+  return CLAMP (round (clamped * 20.0) / 20.0, 0.25, 2.50);
+}
+
+double
+ha_wallpaper_get_animation_speed (const HaWallpaper *wp)
+{
+  return wp != NULL ? wp->animation_speed : 1.0;
+}
+
+void
+ha_wallpaper_set_animation_speed (HaWallpaper *wp, double speed)
+{
+  double v;
+  g_return_if_fail (wp != NULL);
+  v = clamp_animation_speed (speed);
+  if (fabs (wp->animation_speed - v) < 1e-4)
+    return;
+  wp->animation_speed = v;
   notify_listeners (wp);
 }
 
@@ -1108,6 +1138,8 @@ ha_wallpaper_load_prefs_from (HaWallpaper *wp, const char *path)
     wp->high_contrast_care = json_object_get_boolean_member (obj, "high_contrast_care");
   if (json_object_has_member (obj, "reduced_motion"))
     wp->reduced_motion = json_object_get_boolean_member (obj, "reduced_motion");
+  if (json_object_has_member (obj, "animation_speed"))
+    wp->animation_speed = clamp_animation_speed (json_object_get_double_member (obj, "animation_speed"));
   if (json_object_has_member (obj, "photo_path")) {
     const char *p = json_object_get_string_member (obj, "photo_path");
     g_free (wp->photo_path);
@@ -1180,6 +1212,8 @@ ha_wallpaper_save_prefs_to (const HaWallpaper *wp, const char *path)
   json_builder_add_boolean_value (b, wp->high_contrast_care);
   json_builder_set_member_name (b, "reduced_motion");
   json_builder_add_boolean_value (b, wp->reduced_motion);
+  json_builder_set_member_name (b, "animation_speed");
+  json_builder_add_double_value (b, wp->animation_speed);
   json_builder_set_member_name (b, "standby_style");
   json_builder_add_string_value (b, ha_wallpaper_get_standby_style_id (wp));
   json_builder_set_member_name (b, "bento_layout");

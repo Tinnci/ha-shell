@@ -73,6 +73,7 @@ void ha_layer_overlay_dismiss_standby_animated (HaLayerOverlay *overlay);
 void ha_layer_overlay_dismiss_voice_animated (HaLayerOverlay *overlay);
 void ha_layer_overlay_set_presence_zone (HaLayerOverlay *overlay, HaPresenceZone zone);
 void ha_layer_overlay_set_reduced_motion (HaLayerOverlay *overlay, gboolean reduced_motion);
+void ha_layer_overlay_set_animation_speed (HaLayerOverlay *overlay, double speed);
 void ha_layer_overlay_set_motion_callback (HaLayerOverlay *overlay,
                                            void          (*callback) (gboolean active, gpointer user_data),
                                            gpointer        user_data);

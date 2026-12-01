@@ -3216,6 +3216,14 @@ ha_layer_dashboard_set_motion_callback (HaLayerDashboard          *dashboard,
   }
 }
 
+void
+ha_layer_dashboard_set_animation_speed (HaLayerDashboard *dashboard, double speed)
+{
+  g_return_if_fail (dashboard != NULL);
+  if (dashboard->face_stage != NULL)
+    ha_motion_stage_set_animation_speed (HA_MOTION_STAGE (dashboard->face_stage), speed);
+}
+
 JsonObject *
 ha_layer_dashboard_get_model_root (HaLayerDashboard *dashboard)
 {

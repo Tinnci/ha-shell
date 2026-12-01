@@ -66,6 +66,9 @@ void ha_wallpaper_set_high_contrast_care (HaWallpaper *wp, gboolean enabled);
 gboolean ha_wallpaper_get_reduced_motion (const HaWallpaper *wp);
 void ha_wallpaper_set_reduced_motion (HaWallpaper *wp, gboolean enabled);
 
+double ha_wallpaper_get_animation_speed (const HaWallpaper *wp);
+void ha_wallpaper_set_animation_speed (HaWallpaper *wp, double speed);
+
 HaStandbyStyle ha_wallpaper_get_standby_style (const HaWallpaper *wp);
 const char *ha_wallpaper_get_standby_style_id (const HaWallpaper *wp);
 void ha_wallpaper_set_standby_style (HaWallpaper *wp, HaStandbyStyle style);

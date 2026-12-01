@@ -205,6 +205,60 @@ test_voice_motion_cairo (void)
     cairo_destroy (dots_cr);
     cairo_surface_destroy (dots_surface);
   }
+
+  {
+    cairo_surface_t *s1 = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 320, HA_VOICE_MOTION_SURFACE_HEIGHT);
+    cairo_surface_t *s2 = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 320, HA_VOICE_MOTION_SURFACE_HEIGHT);
+    cairo_t *cr1 = cairo_create (s1);
+    cairo_t *cr2 = cairo_create (s2);
+    cairo_surface_t *d1 = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 640, 6);
+    cairo_surface_t *d2 = cairo_image_surface_create (CAIRO_FORMAT_ARGB32, 640, 6);
+    cairo_t *dc1 = cairo_create (d1);
+    cairo_t *dc2 = cairo_create (d2);
+    const unsigned char *p1;
+    const unsigned char *p2;
+    const unsigned char *dp1;
+    const unsigned char *dp2;
+    gboolean tile_diff = FALSE;
+    gboolean dots_diff = FALSE;
+
+    ha_voice_motion_render_scaled (cr1, 320, HA_VOICE_MOTION_SURFACE_HEIGHT, HA_VOICE_MOTION_THINKING, 5000000, 0.25);
+    ha_voice_motion_render_scaled (cr2, 320, HA_VOICE_MOTION_SURFACE_HEIGHT, HA_VOICE_MOTION_THINKING, 5000000, 1.35);
+    cairo_surface_flush (s1);
+    cairo_surface_flush (s2);
+    p1 = cairo_image_surface_get_data (s1);
+    p2 = cairo_image_surface_get_data (s2);
+    for (int i = 0; i < 320 * HA_VOICE_MOTION_SURFACE_HEIGHT * 4; i++) {
+      if (p1[i] != p2[i]) {
+        tile_diff = TRUE;
+        break;
+      }
+    }
+    g_assert_true (tile_diff);
+
+    ha_voice_motion_render_metro_dots_scaled (dc1, 640, 6, HA_VOICE_MOTION_THINKING, 5000000, 0.30);
+    ha_voice_motion_render_metro_dots_scaled (dc2, 640, 6, HA_VOICE_MOTION_THINKING, 5000000, 1.90);
+    cairo_surface_flush (d1);
+    cairo_surface_flush (d2);
+    dp1 = cairo_image_surface_get_data (d1);
+    dp2 = cairo_image_surface_get_data (d2);
+    for (int i = 0; i < 640 * 6 * 4; i++) {
+      if (dp1[i] != dp2[i]) {
+        dots_diff = TRUE;
+        break;
+      }
+    }
+    g_assert_true (dots_diff);
+
+    cairo_destroy (cr1);
+    cairo_destroy (cr2);
+    cairo_destroy (dc1);
+    cairo_destroy (dc2);
+    cairo_surface_destroy (s1);
+    cairo_surface_destroy (s2);
+    cairo_surface_destroy (d1);
+    cairo_surface_destroy (d2);
+  }
 }
 
 static void

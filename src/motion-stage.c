@@ -23,6 +23,7 @@ struct _HaMotionStage {
   HaSpringState zoom_spring;
   double press_scale;
   HaSpringState press_spring;
+  double animation_speed;
 
   int snap_w;
   int snap_h;
@@ -139,11 +140,30 @@ notify_progress (HaMotionStage *self)
 }
 
 static gboolean
+step_stage_spring_scaled (HaSpringState *s, double dt, double speed)
+{
+  double rem = CLAMP (dt, 0.0, 0.1) * CLAMP (speed, 0.25, 2.50);
+  gboolean running = TRUE;
+
+  if (rem <= 0.0)
+    return ha_spring_step (s, 0.0);
+  while (rem > 0.0) {
+    double chunk = rem > 0.05 ? 0.05 : rem;
+    running = ha_spring_step (s, chunk);
+    rem -= chunk;
+    if (!running)
+      break;
+  }
+  return running;
+}
+
+static gboolean
 on_stage_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer user_data)
 {
   HaMotionStage *self = HA_MOTION_STAGE (user_data);
   gint64 now_us = gdk_frame_clock_get_frame_time (clock);
   double dt;
+  double speed = CLAMP (self->animation_speed, 0.25, 2.50);
   gboolean was_animating = self->animating;
   gboolean any_running;
 
@@ -157,17 +177,17 @@ on_stage_tick (GtkWidget *widget, GdkFrameClock *clock, gpointer user_data)
   self->last_tick_us = now_us;
 
   if (self->zoom_spring.active) {
-    ha_spring_step (&self->zoom_spring, dt);
+    step_stage_spring_scaled (&self->zoom_spring, dt, speed);
     self->zoom_scale = self->zoom_spring.value;
   }
 
   if (self->press_spring.active) {
-    ha_spring_step (&self->press_spring, dt);
+    step_stage_spring_scaled (&self->press_spring, dt, speed);
     self->press_scale = self->press_spring.value;
   }
 
   if (self->animating) {
-    if (!ha_spring_step (&self->spring, dt))
+    if (!step_stage_spring_scaled (&self->spring, dt, speed))
       self->animating = FALSE;
     self->offset_x = self->spring.value;
     notify_progress (self);
@@ -460,6 +480,7 @@ ha_motion_stage_init (HaMotionStage *self)
   self->gap = 24.0;
   self->zoom_scale = 1.0;
   self->press_scale = 1.0;
+  self->animation_speed = 1.0;
   ha_spring_init (&self->zoom_spring, 1.0, HA_SPRING_FACE_SWIPE);
   ha_spring_init (&self->press_spring, 1.0, HA_SPRING_SNAPPY);
   gtk_widget_set_overflow (GTK_WIDGET (self), GTK_OVERFLOW_HIDDEN);
@@ -493,6 +514,13 @@ ha_motion_stage_set_motion_callback (HaMotionStage          *stage,
   g_return_if_fail (HA_IS_MOTION_STAGE (stage));
   stage->on_motion_active = on_motion_active;
   stage->motion_cb_data = user_data;
+}
+
+void
+ha_motion_stage_set_animation_speed (HaMotionStage *stage, double speed)
+{
+  g_return_if_fail (HA_IS_MOTION_STAGE (stage));
+  stage->animation_speed = isfinite (speed) ? CLAMP (speed, 0.25, 2.50) : 1.0;
 }
 
 void
